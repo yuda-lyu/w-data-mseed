@@ -1,9 +1,9 @@
 {
   "name": "w-data-mseed",
-  "version": "1.0.86",
+  "version": "1.0.87",
   "main": "dist/w-data-mseed.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.92"
+    "wsemi": "^1.9.93"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.33"
