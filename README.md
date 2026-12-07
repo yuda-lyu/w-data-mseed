@@ -8,8 +8,26 @@ A tool for miniSEED(mseed) data.
 [![npm download](https://img.shields.io/npm/dm/w-data-mseed.svg)](https://npmjs.org/package/w-data-mseed) 
 [![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-data-mseed.svg)](https://www.jsdelivr.com/package/npm/w-data-mseed)
 
-## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-data-mseed/global.html).
+## 定位
+解析miniSEED地震波形資料之工具(僅限Windows)
+
+## 何時用 / 不適用
+- 適用:於 Windows 將 `.mseed` 檔讀為各連續資料段之表頭與取樣值陣列(同一測道有缺口時分為多段)
+- 適用:只要轉出 GeoCSV 檔而自行讀取者(`opt.readWithData=false`)
+- 適用:離線部署,以 `ensureBins` 預先備妥執行檔(見〈External executable〉)
+- 不適用:Linux、macOS(直接 reject)
+- 不適用:寫出或修改 miniSEED 檔
+- 不適用:波形之頻譜分析與濾波,請用 w-fft
+
+## API 一覽
+<!-- wpt:api:start -->
+
+| 名稱 | 參數 | 說明 |
+| --- | --- | --- |
+| WDataMseed | fp, [opt], [opt.ver], [opt.fdOutPre], [opt.readWithData] | 讀取miniSEED檔案，只能用於Windows作業系統 |
+| ensureBins | [opt] | 取得本套件之外部執行檔組mseed2ascii(mseed2ascii.exe與其相鄰之cygwin1.dll、cygz.dll): 首次使用時下載(或自鏡像取得)並以bin/manifest.json之SHA-256與大小逐檔校驗, 整組原子放入快取, 之後自快取取得(亦校驗) |
+
+<!-- wpt:api:end -->
 
 ## Core
 > `w-data-mseed` is basing on `mseed2ascii` of IRIS.
@@ -117,3 +135,36 @@ The three files form one **bundle** (`mseed2ascii`): they are fetched, checked a
 - The temporary output folder (`opt.fdOutPre` + time + random suffix, default prefix `_`) is now created in the operating system's temporary folder (`os.tmpdir()`, read at each call) instead of the working directory the module was loaded from, so nothing appears in the caller's working directory. On success with `readWithData: true` it is deleted as before; with `readWithData: false` it is kept and `path` of each result points into it (the caller deletes it). `fdOutPre` is still the prefix of the folder name; a relative value is resolved against `os.tmpdir()`, an absolute value is used as given.
 - When a conversion fails after the output folder was created (the copy of the input fails, or the converter produces no output file), the folder is kept for inspection, as before, and the last line of the rejection string now gives its absolute path: `output folder kept for inspection: <absolute path>`. Code that matched the whole rejection string must match its beginning instead.
 - The converter is now started through `execProcess` of `wsemi` (>= 1.9.33, option `cwd`) instead of a spawn helper of this package; conversions, results and the rejection strings `code[<exit code>]:\n<output>` / `spawn[<error code>]:\n<message>` are unchanged. One message differs: if the temporary output folder no longer exists when the converter is started (for example it was removed by another process), the rejection now begins with `spawn[ENOENT]:\ninvalid cwd: must be an existing folder` (fixed wording; since wsemi 1.9.70 it does not name the folder, the last line of the rejection still gives the output folder, see above); before, it carried the message of Node.js, which names the executable (`spawn <path of mseed2ascii.exe> ENOENT`) and so pointed at the wrong cause.
+
+## 用法
+僅限 Windows;首次轉檔會下載執行檔(離線部署見〈External executable〉).輸入檔可用本庫之 `test/g.mseed`,下例假設已複製為 `./g.mseed`:
+
+```alias
+import WDataMseed from 'w-data-mseed'
+
+let r = await WDataMseed('./g.mseed')
+
+console.log(r.map((v) => v.name))
+// => [
+//   'SE.RST01.00.HNE.D.2020-09-17T013552.000000.csv',
+//   'SE.RST01.00.HNN.D.2020-09-17T013552.000000.csv',
+//   'SE.RST01.00.HNZ.D.2020-09-17T013552.000000.csv'
+// ]
+
+console.log(r[0].data.heads)
+// => {
+//   dataset: 'GeoCSV 2.0',
+//   SID: 'SE_RST01_00_HNE',
+//   sample_count: '84001',
+//   sample_rate_hz: '200',
+//   start_time: '2020-09-17T01:35:52.000000Z',
+//   field_unit: 'Counts',
+//   field_type: 'FLOAT'
+// }
+
+console.log(r[0].data.records.slice(0, 5))
+// => [ -0.1404322083, 0.1456636897, -0.1435062945, 0.1074873699, -0.05125207652 ]
+```
+
+## Documentation
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-data-mseed/global.html).
