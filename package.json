@@ -1,10 +1,10 @@
 {
   "name": "w-data-mseed",
-  "version": "1.0.96",
+  "version": "1.0.97",
   "description": "解析miniSEED地震波形資料之工具(僅限Windows)",
   "main": "dist/w-data-mseed.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.110"
+    "wsemi": "^1.9.111"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.40"
