@@ -25,6 +25,7 @@
 - `licenses/`(入 git 與 npm 包):`Cygwin-CYGWIN_LICENSE.txt`、`Cygwin-LGPL-3.0.txt`、`Cygwin-newlib-COPYING.NEWLIB.txt`(Cygwin 源碼 tag `cygwin-3_3_4-release`)、`zlib-license.txt`(zlib v1.2.12 README 之 Copyright notice)、`README.md`(對照表與來源網址);`mseed2ascii` 之 GPL-3 在 `mseed2ascii-2.6/LICENSE`。
 - rollup UMD:`toolg/gDistRollup.mjs` 之 external/globals 已補 `url`、`crypto`、`stream`、`stream/promises`、`os`;`dist/` 未重編(發布時自動產製);已在 `tmp` 建出 UMD 實測:default 為函數、靜態 `ensureBins`、套件根由 `__filename` 推得、轉檔等於黃金檔。
 - 待辦:發布前在連網機器實跑一次 `WDataMseed.ensureBins()` 確認真實 GitHub 網址之下載(測試不連外網,未實測);下游以舊路徑(`mseed2ascii-2.6/mseed2ascii.exe`、`node_modules/w-data-mseed/mseed2ascii-2.6/`)查找者須改用 `ensureBins`(見報告〈待裁示〉)。
+- 現況(2026-12-15,wsemi 1.9.114;未發布): `src/ensureBins.mjs` 只把使用端之 `opt` 以 `callerOpt` 交給 wsemi `fsEnsureBins`,由 wsemi 一處檢測(非一般物件或不可讀即以 `E_ARG` 拒收,只取自有屬性、每鍵讀一次,不收 `pkgRoot`、`floatingManifestUrl`),本套件不自行解構.測試 `test/unit-ensureBinsOpt.test.mjs`(4 案).
 
 ## 已知缺口與待辦
 
