@@ -6,7 +6,10 @@
 
 - R-BIN 外部執行檔(mseed2ascii.exe 與兩個 dll 之檔案組)之存放、下載、校驗與離線:本檔下節.
 - R-RUN 轉檔子行程之工作路徑:本檔下下節.
-- R-LIST-LEVEL 輸出夾列舉層數(wsemi 列舉函數須以設定物件明寫層數意圖):本檔末節.
+- R-LIST-LEVEL 輸出夾列舉層數(wsemi 列舉函數須以設定物件明寫層數意圖):R-RUN 之後.
+- R-DIAG 診斷輸出(`src/` 不直接用主控台):R-LIST-LEVEL 之後.
+- R-OPT 選項讀取(`fdOutPre` 嚴格讀取):R-DIAG 之後.
+- R-ROWS 輸出檔資料之還原(數字頻道之非數字列不得變成 0,文字頻道如實回傳原文,資料量核對 `sample_count`):本檔末節.
 
 ## R-BIN 外部執行檔 mseed2ascii 之存放、下載、校驗與離線(2026-10-29 立;bin-mseed;D 類、檔案組;制式規格正本:主控 dspec 之〈外部執行檔之存放下載校驗與離線〉,本節只摘要本套件之落實,規則不得與正本偏離)
 
@@ -26,9 +29,9 @@
 | B4 | 首次使用才取得,不在 `postinstall` | D1 | 主函數;`package.json` 無 install 類 script |
 | B5 | 快取為內容定址之組資料夾 `<快取>/<組識別>/{exe,dll×2}`(`W_BIN_CACHE` 時 `<W_BIN_CACHE>/w-data-mseed/<組識別>/`),組識別為組內 `(path, sha256)` 排序後之雜湊(sha256sum 格式);各檔逐一校驗後整組原子發布,一檔不符整組重取;命中亦校驗;`W_BIN_CACHE`、`W_BIN_MIRROR`、`W_BIN_OFFLINE` 由 wsemi 統一讀取;`ensureBins()` 不轉傳 `floatingManifestUrl` | D3、D4、M6、O1~O3 | `src/ensureBins.mjs` |
 | B6 | 匯出 `ensureBins()`:`WDataMseed.ensureBins`(靜態屬性;主檔 default 匯出,**不加具名匯出**,UMD 形態不變) | D1、E2③ | `src/WDataMseed.mjs` 末段 |
-| B7 | 取不到執行檔之錯誤:主函數 reject 字串 `[<code>] <訊息>`(沿用本函數以字串 reject 之契約),`ensureBins()` 自身 reject 帶 `code` 之 `Error`;不再是字串 `can not find folder for mseed2ascii`。離線缺檔(`E_OFFLINE_MISSING`)時字串之訊息只含組內各檔檔名與固定說明(離線準備請呼叫 `ensureBins()` 並讀 `err.missing[]` 取得放置位置),由 `strBinError` 組,不帶 sha256、路徑、網址、大小(V20,2026-11-18) | E3、V20 | 主函數;`api-WDataMseed` › 離線案 |
+| B7 | 取不到執行檔之錯誤:主函數 reject 字串 `[<code>] <訊息>`(沿用本函數以字串 reject 之契約),`ensureBins()` 自身 reject 帶 `code` 之 `Error`;不再是字串 `can not find folder for mseed2ascii`。該字串直接取錯誤物件之 `rejectText`(wsemi `fsEnsureBins` 於失敗時附上),**不得自行由 `message` 或 `missing` 組字串**;離線缺檔(`E_OFFLINE_MISSING`)時只含組名 `mseed2ascii` 與固定說明(離線準備請呼叫 `ensureBins()` 並讀 `err.missing[]` 取得放置位置),不帶 sha256、路徑、網址、大小(V20) | E3、V20 | 主函數;`api-WDataMseed` › 離線案 |
 | B8 | 離線(`W_BIN_OFFLINE=1`)缺組內任一檔:`E_OFFLINE_MISSING`,`err.missing[0]` 列全組各檔(path、sha256、大小、`cachePath`、`mirrorPath`、`url`)與應放之組資料夾(`cachePath`、有鏡像時 `mirrorPath`);訊息只含組名與準備方法,不含 sha256、大小與路徑(V20,wsemi 1.9.64 起,2026-11-18) | O3、O5、M6 | wsemi;`api-ensureBins` › T6、T5(竄改鏡像之離線案) |
-| B9 | 輸出夾(`opt.fdOutPre` 前綴之臨時夾)建於 `os.tmpdir()`(R-RUN R6),不在執行檔所在夾,亦不在呼叫端工作路徑;執行檔所在之快取夾不得新增任何檔 | §9 交換檔 | 主函數;`api-WDataMseed` 首案、R6 各案 |
+| B9 | 輸出夾(`opt.fdOutPre` 前綴之臨時夾)建於 `os.tmpdir()`(R-RUN R6),不在執行檔所在夾,亦不在呼叫端工作路徑;執行檔所在之快取夾不得新增任何檔。`fdOutPre` 無效者於取得執行檔之前即 reject(R-OPT O1、O3) | §9 交換檔 | 主函數;`api-WDataMseed` 首案、R6 各案;`api-WDataMseedDiag` › 選項拒絕各案 |
 | B10 | 隨 GitHub 散布之第三方檔(`cygwin1.dll`、`cygz.dll`)其授權全文留在 repo `licenses/`(入 npm 包,作法同 w-mousekey);`licenses/README.md` 每個組內檔一列,載明檔內實際版本與文本來源;組內檔更新時須同步更新(測試自檔案內讀版本比對) | 第三方授權 | `licenses/`;`unit-binManifest` › `should keep the full license texts…` |
 
 ### R-BIN-02 更新流程(規格 U1,兩步提交)
@@ -54,6 +57,7 @@
 | 不轉傳 `floatingManifestUrl`、套件根與 cwd 無關、靜態屬性且無具名匯出 | `api-ensureBins` › 後三案 |
 | 主函數:不連網(攔截全域 `fetch`)、啟動者為快取組資料夾內之 exe(攔截 `child_process.spawn`)、他處 cwd 載入並轉檔 | `api-WDataMseed` › 首案、離線案、`works when loaded and called from another working directory` |
 | 功能測試之執行檔來源 | `test/tools/binEnv.mjs`:把 `bin/mseed2ascii/` 依清單放成本機鏡像(`test/_tmp/<tag>/mirror/w-data-mseed/<組識別>/`),設 `W_BIN_CACHE`、`W_BIN_MIRROR`、`W_BIN_OFFLINE=1`;組識別由測試獨立計算 |
+| 執行期斷網守門 | `test/tools/netGuard.mjs`:攔下本行程連往非迴路位址之連線並記錄,各案末斷言為 0 次;`api-WDataMseed`、`api-WDataMseedDiag` 使用,守門有效性見後者 › `control: without the offline switch…` |
 
 ### R-BIN-04 已知限制
 
@@ -69,15 +73,55 @@
 | R1 | mseed2ascii 預設把輸出檔寫在工作路徑且無輸出夾參數,故以 wsemi `execProcess(prog, args, { cwd: fdOut })`(spawn 模式,wsemi ≥ 1.9.33)之 `cwd` 指向各次轉換專用之輸出夾;**不得用 `process.chdir`**(全域狀態,併發轉換會互相還原到對方已刪之夾;舊版實測 `chdir ENOENT`) | `src/WDataMseed.mjs`(`execProcess` 呼叫);`api-WDataMseed` › `runs two conversions at the same time…`、首案(`opt.cwd`、`process.cwd()` 不變) |
 | R2 | 呼叫端之 `process.cwd()` 於任何情形(成功、失敗、併發)皆不變 | `api-WDataMseed` 之 `afterEach`、`rejects with spawn[ENOENT] and the fixed cwd wording…`(明斷言) |
 | R3 | 啟動子行程為 `windowsHide: true`、`shell: false`(`execProcess` 之 spawn 模式內建);`error` 事件之處理由 `execProcess` 負責(須先於存取 stdout/stderr 監聽) | `api-WDataMseed` 首案(`c.opt.windowsHide`)、`rejects with spawn[code]…`(假子行程之 error 事件) |
-| R4 | 無輸出檔時 reject 之值為字串:離開碼非 0 為 `code[N]:\n輸出`,無法啟動為 `spawn[錯誤碼]:\noperation failed (code 錯誤碼)`(`execProcess` 之格式;wsemi ≥ 1.9.66 起帶錯誤碼之原生錯誤改為此固定詞彙,**不得**再斷言原生訊息原文;測試須同時斷言錯誤碼與輸出夾保留之末行,並斷言原生訊息不外帶),離開碼為 0 而無輸出檔(如輸入非 miniSEED)為 mseed2ascii 之輸出訊息(`execProcess` resolve 之 stdout+stderr 合併字串);輸出夾保留供查找,**訊息末行附其絕對路徑**(`output folder kept for inspection: <路徑>`,R6;輸出夾已建立後之三種 reject〔`fsCopyFile error`、`fpIn is not file`、無輸出檔〕皆經 `rejectKeep`) | `api-WDataMseed` › `rejects with the message of mseed2ascii…`、`rejects with spawn[code]…`、`rejects with code[N]…`、`rejects with the output of the child when it exits with code 0…`(皆全文相等斷言) |
+| R4 | 無輸出檔時 reject 之值為字串:離開碼非 0 為 `code[N]:\n輸出`,無法啟動為 `spawn[錯誤碼]:\noperation failed (code 錯誤碼)`(`execProcess` 之格式;wsemi ≥ 1.9.66 起帶錯誤碼之原生錯誤改為此固定詞彙,**不得**再斷言原生訊息原文;測試須同時斷言錯誤碼與輸出夾保留之末行,並斷言原生訊息不外帶),離開碼為 0 而無輸出檔(如輸入非 miniSEED)為 mseed2ascii 之輸出訊息(`execProcess` resolve 之 stdout+stderr 合併字串);輸出夾保留供查找,**訊息末行附其絕對路徑**(`output folder kept for inspection: <路徑>`,R6;輸出夾已建立後之四種 reject〔`fsCopyFile error`、`fpIn is not file`、無輸出檔、`can not read the output file`〕皆經 `rejectKeep`,reject 之值一律為字串) | `api-WDataMseed` › `rejects with the message of mseed2ascii…`、`rejects with spawn[code]…`、`rejects with code[N]…`、`rejects with the output of the child when it exits with code 0…`(皆全文相等斷言) |
 | R5 | 輸出夾於子行程啟動前已不存在時,reject 為 `spawn[ENOENT]:\ninvalid cwd: must be an existing folder` 加本庫自附之末行 `output folder kept for inspection: <夾>`(`execProcess` 之固定詞彙,wsemi 1.9.70 起不帶 cwd 路徑〔V20〕;1.9.69 以前為 `cwd is not an existing folder: <夾>`),**不得**指向執行檔(node 原訊息 `spawn <exe> ENOENT`),且 `execProcess` 之部分不含 cwd 路徑;已廢:wsemi 1.9.30 無 `cwd` 選項而有自有 `runExe`(2026-10-30 第 179 項改回 `execProcess`,`runExe` 已刪) | `api-WDataMseed` › `rejects with spawn[ENOENT] and the fixed cwd wording (no cwd path from execProcess) when the output folder is gone…`(測試於 `cp.spawn` 攔截內先刪夾再啟動真子行程) |
-| R6 | 臨時輸出夾(`path.resolve(os.tmpdir(), fdOutPre + 時間戳 + '-' + 亂數)`,`os.tmpdir()` 於每次呼叫時取值)建於作業系統暫存夾,呼叫端工作路徑內不出現任何檔;成功且 `readWithData=true` 刪除該夾;失敗保留並於 reject 訊息附其絕對路徑。`fdOutPre` 仍為夾名前綴(預設 `_`;相對值落在 `os.tmpdir()`,絕對值照給);不得再以 `path.resolve()`(工作路徑)為基底 | `src/WDataMseed.mjs` `rejectKeep`、`fdOut`;`api-WDataMseed` › `works when loaded and called from another working directory…`、`fails from another working directory…`、`creates the output folder in os.tmpdir()…`、`names the absolute path of the kept output folder in every reject…`(測試以 `TEMP`/`TMP` 把 `os.tmpdir()` 導向 `test/_tmp/WDataMseed/` 下專用夾) |
+| R6 | 臨時輸出夾(`path.resolve(os.tmpdir(), fdOutPre + 時間戳 + '-' + 亂數)`,`os.tmpdir()` 於每次呼叫時取值)建於作業系統暫存夾,呼叫端工作路徑內不出現任何檔;成功且 `readWithData=true` 刪除該夾;失敗保留並於 reject 訊息附其絕對路徑。`fdOutPre` 仍為夾名前綴(預設 `_`;相對值落在 `os.tmpdir()`,絕對值照給);不得再以 `path.resolve()`(工作路徑)為基底。建夾結果須檢查:失敗即 reject `can not create the output folder`(有系統錯誤碼者接 ` (code <碼>)`),不進入複製,**不附**保留夾(夾不存在)。讀輸出檔失敗以 `can not read the output file` 加保留夾 reject,不刪夾;成功後刪夾失敗不影響回傳,只出診斷(R-DIAG) | `src/WDataMseed.mjs` `rejectKeep`、`fdOut`;`api-WDataMseedDiag` › 建夾失敗、讀檔失敗、刪夾失敗各案;`api-WDataMseed` › `works when loaded and called from another working directory…`、`fails from another working directory…`、`creates the output folder in os.tmpdir()…`、`names the absolute path of the kept output folder in every reject…`(測試以 `TEMP`/`TMP` 把 `os.tmpdir()` 導向 `test/_tmp/WDataMseed/` 下專用夾) |
 
 ## R-LIST-LEVEL 輸出夾列舉層數(2026-11-26 立;wsemi 1.9.80)
 
 | 編號 | 規則 | 落點 / 測試 |
 |---|---|---|
 | L1 | wsemi 1.9.80 起,`fsTreeFolder`、`fsTreeFolderWithHash`、`fsGetFilesInFolder`、`fsGetFilesWithHashInFolder`、`fsGetFoldersInFolder`(及各 `*Core`)之第 2 參數為設定物件 `opt = {}`:`opt.levelLimit` 為有效正整數才限層,**未給即窮舉全部層級**(舊版第 2 參數為層數、預設 1 層);第 2 參數給了而非物件(舊寫法之數字)拋 `invalid opt: must be an object`,第 3 個引數有給拋 `invalid arguments: must be fd and opt only`。本套件呼叫這類函數時,第 2 參數一律為物件且明寫層數意圖:要第 1 層者寫 `{ levelLimit: 1 }`;本意窮舉者可省略但須在呼叫處註明為刻意窮舉;不寫舊式數字,不依賴省略即第 1 層 | 盤點指令:`git grep -nE "\b(fsTreeFolder\|fsTreeFolderWithHash\|fsGetFilesInFolder\|fsGetFilesWithHashInFolder\|fsGetFoldersInFolder)(Core)?\s*\(" -- . ':!dist' ':!docs'` |
-| L2 | 轉檔後僅列舉輸出夾(`fdOut`)第 1 層:`fsTreeFolder(fdOut, { levelLimit: 1 })`(`src/WDataMseed.mjs`,1 站,已套)。mseed2ascii 只於工作路徑平放輸出,輸出夾下之子夾內之檔不得被當成輸出檔回傳;第 1 層之輸出檔全數回傳。**該呼叫包在 `try/catch {}` 內**:列舉拋錯(如舊式數字之 `invalid opt`)會被吞掉而誤報為無輸出檔之 reject,故層數寫法須由測試守住 | `src/WDataMseed.mjs`(`fsTreeFolder` 呼叫處);`api-WDataMseedLevel` › `lists only the first level of the output folder…`(真 exe 轉檔,於輸出夾首次被列舉時注入 `sub/n1.csv`、`sub/deeper/n2.csv`,斷言回傳不含 `n1.csv`、`n2.csv`、`deeper`,第 1 層輸出檔與未注入之對照轉檔相同,且 `fs.readdirSync` 只讀輸出夾本身、不讀其子夾;僅 Windows) |
+| L2 | 轉檔後僅列舉輸出夾(`fdOut`)第 1 層:`fsTreeFolder(fdOut, { levelLimit: 1 })`(`src/WDataMseed.mjs`,1 站,已套)。mseed2ascii 只於工作路徑平放輸出,輸出夾下之子夾內之檔不得被當成輸出檔回傳;第 1 層之輸出檔全數回傳。**該呼叫包在 `try/catch` 內**:列舉拋錯(如舊式數字之 `invalid opt`)時 reject 仍為無輸出檔之字串(內容為執行檔之輸出,可能是成功訊息),列舉之錯誤只見於診斷(`step: 'list'`,R-DIAG),故層數寫法須由測試守住 | `src/WDataMseed.mjs`(`fsTreeFolder` 呼叫處);`api-WDataMseedLevel` › `lists only the first level of the output folder…`(真 exe 轉檔,於輸出夾首次被列舉時注入 `sub/n1.csv`、`sub/deeper/n2.csv`,斷言回傳不含 `n1.csv`、`n2.csv`、`deeper`,第 1 層輸出檔與未注入之對照轉檔相同,且 `fs.readdirSync` 只讀輸出夾本身、不讀其子夾;僅 Windows) |
 
 判準:盤點指令之每一處第 2 參數皆為物件;`api-WDataMseedLevel` 全綠;植入「改回舊式數字／省略／`levelLimit: 2`／`null`／`0`／空物件」皆須轉紅(變異證據見 `sgud/exp/experience.md`)。站點全集:`src/WDataMseed.mjs` 1 站;根目錄範例 `g.mjs`、README、JSDoc 無此類呼叫。
+
+## R-DIAG 診斷輸出(2026-12-23 立;跨套件規格〈診斷輸出與遮罩〉)
+
+本套件無靜態秘密(不收帳號、密碼、權杖);不得外洩於預設輸出者為**路徑**(輸入檔、輸出夾、執行檔)與**執行檔之輸出原文**(其內含路徑)。
+
+| 編號 | 規則 | 落點 / 測試 |
+|---|---|---|
+| D1 | `src/` 不直接呼叫 `console`;診斷一律經 wsemi `getDiag` 所得之 `diag('[w-data-mseed] <固定標籤>', { step, ...diag.brief(err) }, () => 細節)`,`safeKeys` 只有 `step`、`line`、`expected`、`actual` | 盤點指令:`git grep -nE "^\s*console\." -- src`(0 站)、`git grep -nE "^\s*diag\(" -- src`(7 站) |
+| D2 | 預設只輸出固定標籤與摘要(`step`、`errType`、`errCode`、`line`、`expected`、`actual`);細節只在 `opt.logDetail` 恰為 `true` 時輸出,或交 `opt.funLog(label, safe, detail)`(給予時主控台 0 行)。兩鍵無效視為未給,不拒絕 | `api-WDataMseedDiag` › 各失敗階段 × 四種模式 |
+| D3 | 站點全集(`step` → 時機 → 結果):`copy` 複製輸入檔失敗 → reject;`input` 複製後副本不存在 → reject;`list` 列舉輸出夾拋錯 → 依無輸出檔 reject;`exec` 執行檔回報錯誤**而仍有輸出檔** → 續行;`read` 讀輸出檔失敗 → reject;`parse` 輸出檔內容無法判讀 → reject,分兩種:①數字頻道有非數字之資料列:摘要只有 `line`(該列於檔案中之列號,自 1 起算),細節為 `{ name, line, text }`(`text` 為該列原文,截至 100 字);末列未以換行結尾者(W8)同此形,細節另帶 `lineBreak: false`;②資料量與 `sample_count` 不符:摘要只有 `expected`(標頭者;不是非負整數時為 `null`)與 `actual`(實際),細節為 `{ name, sample_count, rows }` 或文字頻道之 `{ name, sample_count, bytes }`(`sample_count` 為原文,截至 100 字);`clean` 成功後刪夾失敗 → 仍 resolve | `src/WDataMseed.mjs`;同上 |
+| D4 | reject 字串已帶全部資訊者不另出診斷:執行檔錯誤而無輸出檔、建夾失敗(字串已含錯誤碼)、選項無效、取不到執行檔 | `api-WDataMseedDiag` › `exec` 無輸出檔案、建夾失敗案(主控台 0 行) |
+
+刻意不套:讀檔前刪除輸入副本之 `fs.unlinkSync(fpIn)` 仍為空 `catch`(失敗時僅 `readWithData: false` 之輸出夾內多留輸入副本;見 state 已知缺口)。
+
+## R-OPT 選項讀取(2026-12-23 立;跨套件規格〈輸入參數之檢測機制〉K3、V4、V5、V7、V11、V19、V20)
+
+| 編號 | 規則 | 落點 / 測試 |
+|---|---|---|
+| O1 | `opt` 一律經 wsemi `getOptReader` 讀取:只讀自有屬性、每鍵只讀一次,業務鍵先於 `debug`、`funLog`;不得以 `get(opt, …)` 或 `opt.x` 直接讀 | 盤點指令:`git grep -nE "get\(opt\b\|\bopt\.[a-zA-Z]+\b" -- src/WDataMseed.mjs`(表格內之 `\|` 執行時還原為 `|`;5 行,皆為 JSDoc);`api-WDataMseedDiag` › 讀取順序與次數、繼承鍵各案 |
+| O2 | `fdOutPre` 決定建夾與其後遞迴刪除之位置,屬 K3 之例外:以 `rd.strictPath` 讀取,給了而非字串、為空字串或含 NUL 即 reject `invalid opt.fdOutPre: …`;`undefined`、`null` 取預設 `'_'`。因有嚴格鍵,`opt` 給了而非一般物件亦 reject `invalid opt: must be a readable object` | 同上 › 選項拒絕各案 |
+| O3 | 順序:作業系統檢查 → 選項 → `fp` → 取得執行檔 → 建夾。選項無效時不得取得執行檔(可能下載)、不得建夾 | 同上(空快取加離線環境:須先報選項錯誤,而非 `E_OFFLINE_MISSING`) |
+| O4 | `readWithData`、`logDetail`、`funLog`、`debug` 為一般鍵,無效取預設。已移除之 `ver`(從未生效)給了照舊忽略,不拒絕(V7) | 同上 |
+| O5 | `fp` 以 `fsIsFile(fp, { followLink: true })` 判定:指向檔案之連結可用(取實際路徑後複製其所指之檔),懸空連結、資料夾、含 NUL 者 reject `fp is not a file`;一般檔案照給原路徑複製,不取實際路徑(所在磁碟機可能無法解析) | 同上 › 連結各案、`copies a plain file by the path given…` |
+
+## R-ROWS 輸出檔資料之還原(2026-12-23 立)
+
+把執行檔寫出之 GeoCSV 資料區(第 10 列起)如實還原:數字頻道為數字陣列(`records`),文字頻道為原文(`text`);每項 `data` 之形狀恆為 `{ heads, records, text }`。不得以預設值代替讀不懂之列,不得把文字當成數字。W1~W3、W8 只適用於數字頻道。非使用端交給計算函數之輸入,不屬跨套件規格〈輸入參數之檢測機制〉之 N2(主控裁定)。
+
+| 編號 | 規則 | 落點 / 測試 |
+|---|---|---|
+| W1 | 有效數字(wsemi `isenum`)以 `Number` 轉換,含 `-0` 與次正規值。不用 `cdbl`(非數字得 0)、`isnum`(收 `0x10`、`1e400`) | `src/WDataMseed.mjs` `parseRows`(1 站);盤點指令:`git grep -nE "parseRows\(" -- src`(2 行:定義與使用)、`git grep -nE "import (cdbl\|isnum) " -- src`(0 行;表格內之 `\|` 執行時還原為 `|`);`api-WDataMseedDiag` › `converts numeric rows…` |
+| W2 | 執行檔對浮點資料會寫出而非有效數字之形式只有六種,列於 `SPECIAL_ROWS`:`nan`、`-nan` → `NaN`,`inf` → `Infinity`,`-inf` → `-Infinity`,`1.797693135e+308`、`-1.797693135e+308`(接近雙精度最大值者經 `%.10g` 進位)→ 正負 `Number.MAX_VALUE`。其他寫法(`NaN`、`+inf`、`INF`、`1.#QNAN`)執行檔不會寫出,屬 W3。**換執行檔版本或輸出格式時須重查** | 同上 › `restores a row written as…` 六案;真執行檔 encoding 4、5 各一案 |
+| W3 | 其餘非數字列(含資料中間之空行)整檔失敗:`can not parse the output file` 加保留夾一行,另出診斷 `parse`(R-DIAG D3)。檔尾之空行不算資料列 | 同上 › `rejects the whole file when a row is not a number…` 各案、`does not count blank lines…` |
+| W4 | 文字頻道(標頭 `field_type` 恰為 `ASCII`,即 encoding 0 之記錄)為合法輸入,不使整檔失敗,亦不影響同檔之數字頻道:`records` 為空陣列,`text` 為記錄之原文,內容全是數字者(`12345`)亦同。執行檔於標頭後**原樣寫出全部位元組再加一個換行**,故只去除末位元組,其餘換行、空白、控制字元、NUL 皆保留 | `src/WDataMseed.mjs` `parseText`(1 站);同上 › `gives the text of a text channel…`、`returns the text of a file with only a text record…`(真執行檔 18 案)、`returns numeric and text channels of the same file…`(真執行檔) |
+| W5 | `text` 以 UTF-8 解碼。記錄內沒有字元編碼之資訊,非 UTF-8 之位元組無法判定原字元,成為 U+FFFD,不猜其他編碼;需原位元組者用 `readWithData: false` | 同上 › `replaces the bytes of a text record which are not UTF-8…`(真執行檔) |
+| W6 | 數字頻道之 `text` 為空字串;`field_type` 為 `FLOAT`、`INTEGER` 以外之不明值(執行檔不會寫出)者照數字頻道處理 | 同上 › `treats an unknown field_type as a numeric channel` |
+| W7 | 資料量須等於標頭之 `sample_count`,且後者須為非負整數(只含數字字元),否則整檔失敗(訊息同 W3,診斷見 R-DIAG D3 ②)。數字頻道比**列數**,文字頻道比**位元組數**(不是字元數:`溫度` 為 2 字元 6 位元組,`sample_count` 為 6)。同檔兼有非數字列者先報該列 | `src/WDataMseed.mjs` `chkCount`(定義 1、使用 2);盤點指令:`git grep -nE "chkCount\(" -- src`(3 行);同上 › `rejects the whole file when the number of rows…` 12 案、`…number of bytes…` 6 案、`rejects an output file cut within its header…` |
+| W8 | 數字頻道之輸出檔須以換行結尾:執行檔於每列後皆寫換行,檔尾沒有換行即末列未寫完,該列可能少了末幾位數字而仍是數字,由列數看不出;最後一個換行之後只有空白者不算。整檔失敗(訊息同 W3,診斷見 R-DIAG D3 ①);非數字列(W3)與列數不符(W7)先報 | `src/WDataMseed.mjs` `chkEnd`(定義 1、使用 1);盤點指令:`git grep -nE "chkEnd\(" -- src`(2 行);同上 › `…does not end with a line break…` 5 案、`reports a row which is not a number, then the number of rows…` |
+
+已知限制(執行檔之行為,非本套件可改):取樣率為 0 之記錄不輸出(紀錄頻道常見);同一頻道兩段起始時刻相同者輸出檔同名,後者覆蓋前者。

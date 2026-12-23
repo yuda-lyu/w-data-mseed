@@ -149,7 +149,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WDataMseed.mjs.html">WDataMseed.mjs</a>, <a href="WDataMseed.mjs.html#line122">line 122</a>
+        <a href="WDataMseed.mjs.html">WDataMseed.mjs</a>, <a href="WDataMseed.mjs.html#line195">line 195</a>
     </li></ul></dd>
     
 
@@ -196,7 +196,7 @@
 
     <h5 class="h5-examples">Example</h5>
     
-    <pre class="prettyprint"><code>import wds from './src/WDataMseed.mjs'async function test() {    //fp    let fp = './g.mseed'    //wds    let r = await wds(fp)    console.log(r)    // [    //   {    //     name: 'SE.RST01.00.HNE.D.2020-09-17T013552.000000.csv',    //     path: null,    //     data: { heads: [Object], records: [Array] }    //   },    //   {    //     name: 'SE.RST01.00.HNN.D.2020-09-17T013552.000000.csv',    //     path: null,    //     data: { heads: [Object], records: [Array] }    //   },    //   {    //     name: 'SE.RST01.00.HNZ.D.2020-09-17T013552.000000.csv',    //     path: null,    //     data: { heads: [Object], records: [Array] }    //   }    // ]}test()    .catch((err) => {        console.log('catch', err)    })</code></pre>
+    <pre class="prettyprint"><code>import wds from './src/WDataMseed.mjs'async function test() {    //fp    let fp = './g.mseed'    //wds    let r = await wds(fp)    console.log(r)    // [    //   {    //     name: 'SE.RST01.00.HNE.D.2020-09-17T013552.000000.csv',    //     path: null,    //     data: { heads: [Object], records: [Array], text: '' }    //   },    //   {    //     name: 'SE.RST01.00.HNN.D.2020-09-17T013552.000000.csv',    //     path: null,    //     data: { heads: [Object], records: [Array], text: '' }    //   },    //   {    //     name: 'SE.RST01.00.HNZ.D.2020-09-17T013552.000000.csv',    //     path: null,    //     data: { heads: [Object], records: [Array], text: '' }    //   }    // ]}test()    .catch((err) => {        console.log('catch', err)    })</code></pre>
 
 
 
@@ -259,7 +259,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入檔案路徑字串</p></td>
+            <td class="description last"><p>輸入檔案路徑字串，指向檔案之連結亦可(讀取其所指之檔)；資料夾、懸空連結、不存在或含NUL者reject 'fp is not a file'</p></td>
         </tr>
 
     
@@ -299,7 +299,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入設定物件，預設{}</p>
+            <td class="description last"><p>輸入設定物件，須為一般物件，只讀其自有屬性，每鍵只讀一次，預設{}；給了而非一般物件(字串、陣列、類別實例等)則reject 'invalid opt: must be a readable object'</p>
                 <h6>Properties</h6>
                 
 
@@ -325,46 +325,6 @@
     </thead>
 
     <tbody>
-    
-
-        <tr>
-            
-                <td class="name"><code>ver</code></td>
-            
-
-            <td class="type">
-            
-                
-<span class="param-type">String</span>
-
-
-
-            
-            </td>
-
-            
-                <td class="attributes">
-                
-                    &lt;optional><br>
-                
-
-                
-
-                
-                </td>
-            
-
-            
-                <td class="default">
-                
-                    <code>'4.8'</code>
-                
-                </td>
-            
-
-            <td class="description last"><p>輸入調用windows程序之Net Framework版本字串，可有'4.5'、'4.6'、'4.7.2'與'4.8'，預設'4.8'</p></td>
-        </tr>
-
     
 
         <tr>
@@ -402,7 +362,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入暫存輸出夾之夾名前綴字串，預設'_'；為相對名稱時夾建於os.tmpdir()下，給絕對路徑則於該處建立</p></td>
+            <td class="description last"><p>輸入暫存輸出夾之夾名前綴字串，預設'_'；為相對名稱時夾建於os.tmpdir()下，給絕對路徑則於該處建立；undefined與null視為未給，給了而非字串或為空字串則reject 'invalid opt.fdOutPre: must be a non-empty string'，含NUL則reject 'invalid opt.fdOutPre: must not contain a NUL character'，皆先於取得執行檔與建立任何夾</p></td>
         </tr>
 
     
@@ -442,7 +402,127 @@
                 </td>
             
 
-            <td class="description last"><p>輸入是否讀取輸出檔數據布林值，預設true；為false時保留輸出夾，回傳之各項path為輸出檔位置，由呼叫端自行刪除</p></td>
+            <td class="description last"><p>輸入是否讀取輸出檔數據布林值，預設true；為false時保留輸出夾，回傳之各項path為輸出檔位置，由呼叫端自行刪除；給了而非布林值則取預設</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>logDetail</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入診斷是否於主控台輸出細節布林值，須為true才生效，預設false；診斷用於複製輸入檔失敗、輸入副本不存在、執行檔回報錯誤但仍有輸出檔、列舉輸出夾失敗、讀輸出檔失敗、輸出檔有非數字之資料列或資料量與sample_count不符、刪除輸出夾失敗，預設只輸出固定標籤與安全摘要(step、errType、errCode、line、expected、actual)，不含路徑、執行檔之輸出與輸出檔之內容；為true時改輸出細節(原錯誤、執行檔之輸出或該資料列之原文，可能含路徑)</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>funLog</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>null</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入診斷輸出函數，格式為(label, safe, detail)=&gt;{}，給予時診斷只交給它而不寫主控台，label為固定標籤，safe為安全摘要，detail為細節；opt.debug之警告亦交給它，格式為(msg, { fn, reason, key })=&gt;{}；給了而非函數則視為未給</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>debug</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入是否於opt.readWithData給了而無效時警告布林值，須為true才生效，預設false；未給opt.funLog時以console.warn輸出</p></td>
         </tr>
 
     
@@ -475,7 +555,7 @@
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve回傳成功訊息，reject回傳錯誤訊息字串(輸出夾已建立後之錯誤，訊息末行附保留之輸出夾絕對路徑)</p>
+    <p>回傳Promise，resolve回傳陣列，每個輸出檔一項{ name, path, data }，data為{ heads, records, text }(readWithData=false時data為null)。數字頻道之records為數字陣列，浮點資料之NaN與正負無限大還原為NaN、Infinity、-Infinity(JSON.stringify會將三者轉為null)，text為空字串。文字頻道(heads.field_type為'ASCII'，記錄之encoding為0，如紀錄頻道)之records為空陣列，text為記錄之原文(含換行與控制字元)，以UTF-8解碼，非UTF-8之位元組成為U+FFFD而無法還原，需原位元組者以readWithData=false取得輸出檔自行讀取；此時heads.sample_count為位元組數，不是字元數。reject回傳錯誤訊息字串(輸出夾已建立後之錯誤，訊息末行附保留之輸出夾絕對路徑；輸出夾建立失敗為'can not create the output folder'，有系統錯誤碼者接' (code &lt;錯誤碼&gt;)'，不附輸出夾；讀輸出檔失敗以'can not read the output file'開頭；任一數字頻道之輸出檔有非數字之資料列，或任一輸出檔之資料量〔數字頻道為列數，文字頻道為位元組數〕與標頭之sample_count不符，則整個失敗，以'can not parse the output file'開頭)</p>
 </div>
 
 
@@ -707,7 +787,7 @@ console.log(bins.bundles.mseed2ascii.files['mseed2ascii.exe'])</code></pre>
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 20 2026 17:06:19 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 23 2026 21:18:49 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

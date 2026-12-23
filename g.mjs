@@ -15,17 +15,17 @@ async function test() {
     //   {
     //     name: 'SE.RST01.00.HNE.D.2020-09-17T013552.000000.csv',
     //     path: null,
-    //     data: { heads: [Object], records: [Array] }
+    //     data: { heads: [Object], records: [Array], text: '' }
     //   },
     //   {
     //     name: 'SE.RST01.00.HNN.D.2020-09-17T013552.000000.csv',
     //     path: null,
-    //     data: { heads: [Object], records: [Array] }
+    //     data: { heads: [Object], records: [Array], text: '' }
     //   },
     //   {
     //     name: 'SE.RST01.00.HNZ.D.2020-09-17T013552.000000.csv',
     //     path: null,
-    //     data: { heads: [Object], records: [Array] }
+    //     data: { heads: [Object], records: [Array], text: '' }
     //   }
     // ]
 

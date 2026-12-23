@@ -6,6 +6,7 @@ import cp from 'child_process'
 import { EventEmitter } from 'events'
 import wds from '../src/WDataMseed.mjs'
 import { setBinEnv, readManifest, getBundle, bundleId } from './tools/binEnv.mjs'
+import netGuard from './tools/netGuard.mjs'
 
 
 function isWindows() {
@@ -24,6 +25,7 @@ describe(`WDataMseed (executable obtained by ensureBins)`, function() {
     }
 
     let env = null
+    let guard = null
     let fdt = ''
     let fdOutPre = ''
     let cwdOri = process.cwd()
@@ -85,6 +87,7 @@ describe(`WDataMseed (executable obtained by ensureBins)`, function() {
     }
 
     before(function() {
+        guard = netGuard() //攔下連往非迴路位址之連線(不限fetch), 各案末斷言為0次
         env = setBinEnv('WDataMseed')
         fdt = env.fdt
         fdOutPre = path.join(fdt, 'out', '_')
@@ -109,6 +112,7 @@ describe(`WDataMseed (executable obtained by ensureBins)`, function() {
         globalThis.fetch = fetchOri
         cp.spawn = spawnOri
         env.restore()
+        guard.restore()
     })
 
     beforeEach(function() {
@@ -124,6 +128,7 @@ describe(`WDataMseed (executable obtained by ensureBins)`, function() {
     afterEach(function() {
         cp.spawn = spawnOri
         assert.strict.equal(process.cwd(), cwdOri) //任何情形下呼叫端之工作路徑皆不變
+        assert.strict.deepStrictEqual(guard.hits.splice(0), [])
     })
 
     it(`converts test/g.mseed to the golden result using the exe inside the verified cache group, without network (E2, D3, M6)`, async function() {
@@ -243,11 +248,9 @@ describe(`WDataMseed (executable obtained by ensureBins)`, function() {
             let err = await wds(fpHead, { fdOutPre })
                 .then(() => null, (e) => ({ e }))
             assert.strict.equal(typeof err.e, 'string') //既有之reject型態為字串
-            //字串(V20): 以[錯誤碼]開頭, 只含缺哪些檔之檔名(檔案組列組內各檔)與固定說明(離線準備請呼叫ensureBins()並讀err.missing[]取得放置位置); 不帶sha256、路徑、網址、大小
+            //字串(V20): 為錯誤物件之rejectText(wsemi之fsEnsureBins所附), 以[錯誤碼]開頭, 只含缺檔之組名與固定說明(離線準備請呼叫ensureBins()並讀err.missing[]取得放置位置); 不帶sha256、路徑、網址、大小
             let bd = getBundle(readManifest())
-            let names = bd.files.map((v) => v.path)
-            assert.strict.deepStrictEqual(names.slice().sort(), ['cygwin1.dll', 'cygz.dll', 'mseed2ascii.exe']) //列出全組
-            assert.strict.equal(err.e, `[E_OFFLINE_MISSING] offline: ${names.join(', ')} not in the cache or the mirror (the whole group is needed); to prepare offline, call ensureBins() and read err.missing[] for where to put the file(s)`)
+            assert.strict.equal(err.e, `[E_OFFLINE_MISSING] mseed2ascii: missing from the cache and the mirror while offline; for offline preparation call ensureBins() and read err.missing[] (cachePath, mirrorPath) to get where to put it`)
             assert.strict.equal(/[0-9a-f]{64}/i.test(err.e), false, err.e)
             for (let s of [cacheEmpty, mirrorEmpty, fdt, 'https://', ' bytes']) {
                 assert.strict.equal(err.e.includes(s), false, `${s}: ${err.e}`)
@@ -445,7 +448,9 @@ describe(`WDataMseed (executable obtained by ensureBins)`, function() {
 
     it(`creates the output folder in os.tmpdir() with the prefix fdOutPre (default '_'), never in the working directory of the caller, and keeps the files when readWithData=false`, async function() {
         await withTmp('os-tmp-in', async (fdTmp) => {
-            let names = fs.readdirSync(cwdOri)
+            //listRoot, 專案根之項目; 不計bin-cache: 並行之unit-binManifest會短暫於該處放誘餌檔, 而本檔之快取以W_BIN_CACHE指向他處(預設快取位置由api-ensureBins驗)
+            let listRoot = () => fs.readdirSync(cwdOri).filter((v) => v !== 'bin-cache')
+            let names = listRoot()
             let seen = []
             let rs = await wds(fpHead) //預設fdOutPre
             assert.strict.equal(rs.length > 0, true)
@@ -463,7 +468,7 @@ describe(`WDataMseed (executable obtained by ensureBins)`, function() {
             assert.strict.equal(rs2.every((v) => sameDir(path.dirname(v.path), fd2) && fs.existsSync(v.path)), true)
 
             //呼叫端之工作路徑(專案根)內無任何新檔
-            assert.strict.deepStrictEqual(fs.readdirSync(cwdOri), names)
+            assert.strict.deepStrictEqual(listRoot(), names)
             fs.rmSync(fd2, { recursive: true, force: true })
         })
     })
@@ -485,13 +490,19 @@ describe(`WDataMseed (executable obtained by ensureBins)`, function() {
             for (let [msg, patch] of kinds) {
                 let before = fs.readdirSync(fdTmp)
                 let e = null
+                let logs = []
+                let logOri = console.log
                 try {
                     patch()
+                    console.log = (...a) => logs.push(a)
                     e = await wds(fpHead).then(() => null, (err) => ({ err }))
                 }
                 finally {
+                    console.log = logOri
                     fs.copyFileSync = copyOri
                 }
+                assert.strict.equal(logs.length, 1, msg) //診斷只輸出一次, 且不含路徑(輸出夾、輸入副本)與原錯誤
+                assert.strict.equal(/os-tmp-rej|temp\.mseed|copy failed/.test(JSON.stringify(logs)), false, JSON.stringify(logs))
                 assert.strict.notEqual(e, null, msg)
                 assert.strict.equal(typeof e.err, 'string')
                 assert.strict.equal(e.err.startsWith(msg), true, e.err)

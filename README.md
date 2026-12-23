@@ -24,7 +24,7 @@ A tool for miniSEED(mseed) data.
 
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
-| WDataMseed | fp, [opt], [opt.ver], [opt.fdOutPre], [opt.readWithData] | 讀取miniSEED檔案，只能用於Windows作業系統 |
+| WDataMseed | fp, [opt], [opt.fdOutPre], [opt.readWithData], [opt.logDetail], [opt.funLog], [opt.debug] | 讀取miniSEED檔案，只能用於Windows作業系統 |
 | ensureBins | [opt] | 取得本套件之外部執行檔組mseed2ascii(mseed2ascii.exe與其相鄰之cygwin1.dll、cygz.dll): 首次使用時下載(或自鏡像取得)並以bin/manifest.json之SHA-256與大小逐檔校驗, 整組原子放入快取, 之後自快取取得(亦校驗) |
 
 <!-- wpt:api:end -->
@@ -56,17 +56,17 @@ async function test() {
     //   {
     //     name: 'SE.RST01.00.HNE.D.2020-09-17T013552.000000.csv',
     //     path: null,
-    //     data: { heads: [Object], records: [Array] }
+    //     data: { heads: [Object], records: [Array], text: '' }
     //   },
     //   {
     //     name: 'SE.RST01.00.HNN.D.2020-09-17T013552.000000.csv',
     //     path: null,
-    //     data: { heads: [Object], records: [Array] }
+    //     data: { heads: [Object], records: [Array], text: '' }
     //   },
     //   {
     //     name: 'SE.RST01.00.HNZ.D.2020-09-17T013552.000000.csv',
     //     path: null,
-    //     data: { heads: [Object], records: [Array] }
+    //     data: { heads: [Object], records: [Array], text: '' }
     //   }
     // ]
 
@@ -119,7 +119,7 @@ The three files form one **bundle** (`mseed2ascii`): they are fetched, checked a
 
      (PowerShell: `$env:W_BIN_CACHE='D:\mirror'; node prepare.mjs`.) The folder now holds `w-data-mseed/<bundle id>/` with the three files.
   2. Copy the whole folder to the offline machine and set `W_BIN_MIRROR=<that folder>` (and `W_BIN_OFFLINE=1` to forbid any network access). The first use copies the verified bundle into the local cache.
-- **A failure to obtain the executable** makes `WDataMseed()` reject with a string that starts with the error code. For a missing bundle offline it is `[E_OFFLINE_MISSING] offline: <the file names of the bundle> not in the cache or the mirror (the whole group is needed); to prepare offline, call ensureBins() and read err.missing[] for where to put the file(s)` (no SHA-256, path or URL in it); `ensureBins()` itself rejects with an `Error` that has a `code` (`E_OFFLINE_MISSING`, `E_HASH_MISMATCH`, `E_SIZE_MISMATCH`, `E_HTTP`, `E_NETWORK`, …) and, for `E_OFFLINE_MISSING`, a `missing` array.
+- **A failure to obtain the executable** makes `WDataMseed()` reject with a string that starts with the error code. For a missing bundle offline it is `[E_OFFLINE_MISSING] mseed2ascii: missing from the cache and the mirror while offline; for offline preparation call ensureBins() and read err.missing[] (cachePath, mirrorPath) to get where to put it` (no SHA-256, path or URL in it); `ensureBins()` itself rejects with an `Error` that has a `code` (`E_OFFLINE_MISSING`, `E_HASH_MISMATCH`, `E_SIZE_MISMATCH`, `E_HTTP`, `E_NETWORK`, …) and, for `E_OFFLINE_MISSING`, a `missing` array.
 
 #### Included tool and license
 
@@ -164,7 +164,40 @@ console.log(r[0].data.heads)
 
 console.log(r[0].data.records.slice(0, 5))
 // => [ -0.1404322083, 0.1456636897, -0.1435062945, 0.1074873699, -0.05125207652 ]
+
+console.log(JSON.stringify(r[0].data.text))
+// => ""
 ```
+
+每項 `data` 皆為 `{ heads, records, text }`:
+
+| 頻道 | `heads.field_type` | `records` | `text` | `heads.sample_count` |
+| --- | --- | --- | --- | --- |
+| 數字 | `FLOAT`、`INTEGER` | 數字陣列 | 空字串 | 取樣值個數 |
+| 文字(encoding 0,如紀錄頻道) | `ASCII` | 空陣列 | 記錄之原文 | 位元組數(不是字元數) |
+
+文字頻道之限制:
+
+- `text` 以 UTF-8 解碼,非 UTF-8 之位元組成為 U+FFFD 而無法還原;需原位元組者以 `readWithData: false` 取輸出檔自行讀取(標頭 9 列之後為原位元組,末尾多一個執行檔所加之換行).
+- 執行檔不輸出取樣率為 0 之記錄,故這類文字頻道不會出現在結果中.
+
+## Breaking changes
+
+Since the version after 1.0.104:
+
+- **`opt.fdOutPre` that is given but invalid is now rejected.** A value that is not a string and an empty string used to fall back to the default `_` without notice; they now reject with `invalid opt.fdOutPre: must be a non-empty string`, and a string with a NUL character rejects with `invalid opt.fdOutPre: must not contain a NUL character`. It decides where a folder is created and later deleted. `undefined` and `null` still mean "not given". The check comes before the executable is obtained and before any folder is created.
+- **`opt` that is given but is not a plain object is now rejected** with `invalid opt: must be a readable object` (a string, an array, an instance of a class, …). Only the own properties of `opt` are read; inherited ones are ignored.
+- **A failure to create the output folder** (for example `fdOutPre` points below an existing file) now rejects with `can not create the output folder (code <error code>)`. Before, it rejected with `fsCopyFile error` and named a folder that did not exist.
+- **A failure to read an output file** now rejects with a string that starts with `can not read the output file` and ends with the `output folder kept for inspection: <absolute path>` line. Before, it rejected with the `Error` object of Node.js, without the folder.
+- **Samples that are not finite numbers are returned as they are.** `NaN`, `Infinity` and `-Infinity` in floating-point data used to become `0` in `data.records` without notice; they are now returned as `NaN`, `Infinity` and `-Infinity`. Note that `JSON.stringify` turns all three into `null`.
+- **Every `data` now has a third key, `text`:** `{ heads, records, text }`. It is an empty string for a numeric channel.
+- **Text channels are returned as text.** For text records (encoding 0, for example log channels; `heads.field_type` is `ASCII`), `data.text` is the text of the records and `data.records` is an empty array. Before, every line of the text became an item of `records`: `0`, or a number when the line looked like one (the text `12345` became the number 12345). Other channels of the same file are not affected. `text` is decoded as UTF-8; bytes that are not valid UTF-8 become U+FFFD.
+- **An output file with unexpected content now rejects the whole call** with a string that starts with `can not parse the output file` and ends with the `output folder kept for inspection: <absolute path>` line. This happens when a numeric channel has a row that is not a number (it used to become `0`, and a blank line between rows was skipped), when the output file of a numeric channel does not end with a line break, that is, its last row is cut (its remaining digits used to be taken as the value), and when the amount of data differs from `sample_count` in the header of the output file (it used to go unnoticed): the number of rows for a numeric channel, the number of bytes for a text channel.
+- **The console no longer shows paths or the output of the converter.** By default only a fixed label and a short summary (`step`, `errType`, `errCode`, `line`, `expected`, `actual`) are printed. Set `opt.logDetail: true` to print the details, or give `opt.funLog: (label, safe, detail) => {}` to receive them instead of the console.
+- **The rejection string for a bundle that is missing offline** changed to the one shown under *External executable*: it names the bundle instead of its files. Other failures to obtain the executable keep the `[<error code>] <message>` form, now always on one line. The `Error` of `ensureBins()` is unchanged.
+- **`opt.ver` is removed from the documentation.** It never had any effect and is still ignored when given.
+
+`fp` may now also be a link to a miniSEED file (it used to reject with `fp is not a file`); a folder and a dangling link are still rejected.
 
 ## Documentation
 To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-data-mseed/global.html).
