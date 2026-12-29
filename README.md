@@ -42,12 +42,12 @@ npm i w-data-mseed
 #### Example:
 > **Link:** [[dev source code](https://github.com/yuda-lyu/w-data-mseed/blob/master/g.mjs)]
 ```alias
-import WDataMseed from './src/WDataMseed.mjs'
+import WDataMseed from 'w-data-mseed'
 
 async function test() {
 
-    //fp
-    let fp = './g.mseed'
+    //fp, the sample file which comes with the package
+    let fp = './node_modules/w-data-mseed/test/g.mseed'
 
     //WDataMseed
     let r = await WDataMseed(fp)
@@ -91,6 +91,8 @@ The three files form one **bundle** (`mseed2ascii`): they are fetched, checked a
 
 - **First use**: the first call that needs the converter downloads the three files from `https://raw.githubusercontent.com/yuda-lyu/w-data-mseed/<commit>/bin/mseed2ascii/<file>`, checks each one against the SHA-256 and size in `bin/manifest.json`, and publishes the whole folder at once as `<package root>/bin-cache/<bundle id>/`. Nothing is downloaded when the package is installed. Later calls take the folder from the cache and check every file again before use (once per process, again if a file changes). If any file does not match, the whole bundle is fetched again and nothing from the bad download is left behind.
 - **`WDataMseed.ensureBins()`** does the same ahead of time (for example on a build machine) and resolves to `{ mseed2ascii: '<absolute path of the folder>' }`; the files are in `bins.bundles.mseed2ascii.files` (`'mseed2ascii.exe'`, `'cygwin1.dll'`, `'cygz.dll'`). It reads the environment variables below.
+- **Options of `ensureBins(opt)`** are those of `fsEnsureBins` of `wsemi` (`cacheDir`, `mirror`, `offline`, `onProgress`, …). They take precedence over the environment variables, but only for that one call: `WDataMseed()` has no such options and reads the environment variables only, so files put elsewhere by `cacheDir` are not found by it.
+  - The folder given in `cacheDir` holds the bundle directly, `<cacheDir>/<bundle id>/`; the folder given in `W_BIN_CACHE` has the package name in between, `<W_BIN_CACHE>/w-data-mseed/<bundle id>/`. To prepare with `cacheDir` what a later `W_BIN_CACHE=<folder>` or `W_BIN_MIRROR=<folder>` will read, give `cacheDir: '<folder>/w-data-mseed'`.
 - **Environment variables** (read by `ensureBins()` and by every call that converts):
   - `W_BIN_CACHE=<folder>`: keep the cache in `<folder>/w-data-mseed/<bundle id>/` instead of the package folder (use it when `node_modules` is read-only; several packages can share one folder).
   - `W_BIN_MIRROR=<folder or http(s) base URL>`: look in the mirror before GitHub. The layout is `<mirror>/w-data-mseed/<bundle id>/<file>`. A file from the mirror is checked against the manifest like any other, so a mirror cannot supply a different file; a file that does not match is refused and the next source is tried.
@@ -131,18 +133,18 @@ The three files form one **bundle** (`mseed2ascii`): they are fetched, checked a
 - The executable is no longer looked up under the working directory (`./mseed2ascii-2.6/` or `./node_modules/w-data-mseed/mseed2ascii-2.6/`): it is found through the cache, so the process may run from any working directory.
 - A conversion no longer changes `process.cwd()`. It used to call `process.chdir()` into the temporary output folder and back, so two conversions running at the same time could restore each other's folder (one of them failed, or the process was left in a folder that had been deleted). The output folder is now passed to the converter as the working directory of its child process.
 - A failure to obtain the executable rejects `WDataMseed()` with the string described above. Before, a missing executable rejected with `can not find folder for mseed2ascii`.
-- A file without miniSEED data now rejects with the message of `mseed2ascii` (for example `Error reading …: No SEED data detected`); before, the rejection value was `null`.
+- A file without miniSEED data now rejects with the message of `mseed2ascii` (for example `Error reading <output folder>\temp.mseed: No SEED data detected`); before, the rejection value was `null`.
 - The temporary output folder (`opt.fdOutPre` + time + random suffix, default prefix `_`) is now created in the operating system's temporary folder (`os.tmpdir()`, read at each call) instead of the working directory the module was loaded from, so nothing appears in the caller's working directory. On success with `readWithData: true` it is deleted as before; with `readWithData: false` it is kept and `path` of each result points into it (the caller deletes it). `fdOutPre` is still the prefix of the folder name; a relative value is resolved against `os.tmpdir()`, an absolute value is used as given.
 - When a conversion fails after the output folder was created (the copy of the input fails, or the converter produces no output file), the folder is kept for inspection, as before, and the last line of the rejection string now gives its absolute path: `output folder kept for inspection: <absolute path>`. Code that matched the whole rejection string must match its beginning instead.
-- The converter is now started through `execProcess` of `wsemi` (>= 1.9.33, option `cwd`) instead of a spawn helper of this package; conversions, results and the rejection strings `code[<exit code>]:\n<output>` / `spawn[<error code>]:\n<message>` are unchanged. One message differs: if the temporary output folder no longer exists when the converter is started (for example it was removed by another process), the rejection now begins with `spawn[ENOENT]:\ninvalid cwd: must be an existing folder` (fixed wording; since wsemi 1.9.70 it does not name the folder, the last line of the rejection still gives the output folder, see above); before, it carried the message of Node.js, which names the executable (`spawn <path of mseed2ascii.exe> ENOENT`) and so pointed at the wrong cause.
+- The converter is now started through `execProcess` of `wsemi` (>= 1.9.33, option `cwd`) instead of a spawn helper of this package; conversions and results are unchanged. When the converter exits with a code other than 0 and writes no file, the rejection still begins with `code[<exit code>]:\n<output>`. When it can not be started, the rejection now begins with `spawn[<error code>]:\noperation failed (code <error code>)`, or, if the temporary output folder no longer exists at that moment (for example it was removed by another process), with `spawn[ENOENT]:\ninvalid cwd: must be an existing folder`; before, it carried the message of Node.js, which names the executable (`spawn <path of mseed2ascii.exe> ENOENT`). All forms of the rejection are listed under 〈失敗時之訊息〉.
 
 ## 用法
-僅限 Windows;首次轉檔會下載執行檔(離線部署見〈External executable〉).輸入檔可用本庫之 `test/g.mseed`,下例假設已複製為 `./g.mseed`:
+僅限 Windows;首次轉檔會下載執行檔(離線部署見〈External executable〉).下例讀取套件所附之樣本檔,安裝後可直接執行:
 
 ```alias
 import WDataMseed from 'w-data-mseed'
 
-let r = await WDataMseed('./g.mseed')
+let r = await WDataMseed('./node_modules/w-data-mseed/test/g.mseed')
 
 console.log(r.map((v) => v.name))
 // => [
@@ -163,7 +165,13 @@ console.log(r[0].data.heads)
 // }
 
 console.log(r[0].data.records.slice(0, 5))
-// => [ -0.1404322083, 0.1456636897, -0.1435062945, 0.1074873699, -0.05125207652 ]
+// => [
+//   -0.1404322083,
+//   0.1456636897,
+//   -0.1435062945,
+//   0.1074873699,
+//   -0.05125207652
+// ]
 
 console.log(JSON.stringify(r[0].data.text))
 // => ""
@@ -181,7 +189,93 @@ console.log(JSON.stringify(r[0].data.text))
 - `text` 以 UTF-8 解碼,非 UTF-8 之位元組成為 U+FFFD 而無法還原;需原位元組者以 `readWithData: false` 取輸出檔自行讀取(標頭 9 列之後為原位元組,末尾多一個執行檔所加之換行).
 - 執行檔不輸出取樣率為 0 之記錄,故這類文字頻道不會出現在結果中.
 
+### 選項
+
+| 選項 | 預設 | 說明 |
+| --- | --- | --- |
+| `fdOutPre` | `'_'` | 暫存輸出夾之夾名前綴,相對名稱建於 `os.tmpdir()` 下,絕對路徑則於該處建立;給了而無效即 reject |
+| `readWithData` | `true` | `false` 時不讀取輸出檔:`data` 為 `null`,`path` 為輸出檔位置,輸出夾由呼叫端自行刪除 |
+| `logDetail` | `false` | `true` 時診斷改輸出細節,可能含路徑與執行檔之訊息 |
+| `funLog` | `null` | 診斷輸出函數 `(label, safe, detail) => {}`,給予時診斷只交給它而不寫主控台 |
+| `debug` | `false` | `true` 時於 `readWithData` 給了而無效時警告.同一警告於每個行程只出現一次,其後之呼叫即使換了 `funLog` 亦不再出現(`wsemi` 選項讀取之共同行為) |
+
+`fp` 與 `fdOutPre` 為相對路徑者,以呼叫當下之工作路徑與暫存夾為準,其後呼叫端改變工作路徑不影響.
+
+### 失敗時之訊息
+
+`WDataMseed()` 失敗時一律以字串 reject.輸出夾建立後才失敗者,該夾保留供查找,字串最後一行為 `output folder kept for inspection: <輸出夾之絕對路徑>`;比對訊息時請比對開頭.
+
+輸出夾建立之前(無最後一行):
+
+| 情形 | reject 之字串 |
+| --- | --- |
+| 作業系統不是 Windows | `operating system is not windows` |
+| `opt` 給了而非一般物件 | `invalid opt: must be a readable object` |
+| `opt.fdOutPre` 不是非空字串 | `invalid opt.fdOutPre: must be a non-empty string` |
+| `opt.fdOutPre` 含 NUL | `invalid opt.fdOutPre: must not contain a NUL character` |
+| `fp` 不存在、為資料夾或懸空連結 | `fp is not a file` |
+| 取不到執行檔 | `[<錯誤碼>] <訊息>`,如 `[E_OFFLINE_MISSING] …`(見〈External executable〉) |
+| 取得之檔案組內沒有執行檔 | `can not find mseed2ascii.exe in the bundle mseed2ascii` |
+| 輸出夾建立失敗 | `can not create the output folder (code <錯誤碼>)`,沒有系統錯誤碼者無括號部分 |
+
+輸出夾建立之後(另有最後一行):
+
+| 情形 | reject 之字串開頭 |
+| --- | --- |
+| 複製輸入檔失敗 | `fsCopyFile error` |
+| 複製後找不到輸入檔之副本 | `fpIn is not file` |
+| 執行檔無法啟動 | `spawn[<錯誤碼>]:\noperation failed (code <錯誤碼>)`;輸出夾已被他處刪除者為 `spawn[ENOENT]:\ninvalid cwd: must be an existing folder` |
+| 執行檔之離開碼不為 0 且沒有輸出檔 | `code[<離開碼>]:\n<執行檔之輸出>` |
+| 執行檔之離開碼為 0 而沒有輸出檔 | 執行檔之輸出原文,可能多行且含路徑,如輸入不是 miniSEED 時之 `Error reading <輸出夾>\temp.mseed: No SEED data detected`;輸出夾無法列舉時亦為執行檔之輸出原文 |
+| 執行檔沒有輸出檔也沒有訊息(記錄皆無取樣值或取樣率皆為 0) | `the converter wrote no output file` |
+| 執行檔回報讀取或寫入錯誤,或離開碼不為 0,而仍寫出部分輸出檔 | `the converter reported an error, the output files may be incomplete` |
+| 只差大小寫之頻道,其輸出檔互相覆蓋 | `some channels differ only in letter case and their output files overwrote each other` |
+| 同一頻道有起始時刻相同之數段,其輸出檔互相覆蓋 | `some parts of a channel start at the same time and their output files overwrote each other` |
+| 讀取輸出檔失敗 | `can not read the output file` |
+| 輸出檔逾 536870888 位元組(Node.js 單一字串之長度上限) | `the output file is too large to read, set opt.readWithData to false` |
+| 輸出檔之內容無法判讀,或資料量與標頭不符 | `can not parse the output file` |
+
+### 診斷
+
+診斷不改變回傳,預設於主控台印出固定標籤與摘要(`step`、`errType`、`errCode`、`line`、`expected`、`actual`),不含路徑與執行檔之訊息;細節以 `logDetail` 或 `funLog` 取得.標籤前皆有 `[w-data-mseed] `.
+
+| `step` | 標籤 | 結果 |
+| --- | --- | --- |
+| `copy` | `can not copy the input file` | reject |
+| `input` | `can not find the copied input file` | reject |
+| `list` | `can not list the output folder` | reject |
+| `exec` | `the converter reported an error but wrote output files` | reject |
+| `warn` | `the converter reported a warning`:執行檔之其他訊息,如檔尾之記錄不完整、取樣率與時刻不符 | 照常回傳 |
+| `overwrite` | `the converter wrote fewer output files than it reported`:有輸出檔被同名者覆蓋,`expected`、`actual` 為應有與實有之檔數 | reject |
+| `skip` | `the converter skipped a part of the input file`:輸入檔有一部分不是記錄而被略過,`expected`、`actual` 為檔案大小與其中未被略過之位元組數 | 照常回傳 |
+| `scan` | `can not check the input file`:無法檢查有無被略過之部分 | 照常回傳 |
+| `read` | `can not read the output file`、`the output file is too large to read` | reject |
+| `parse` | `can not parse the output file` | reject |
+| `clean` | `can not delete the output folder` | 照常回傳 |
+
+### 已知限制
+
+- **檔案中段毀損者,可能只得到一部分資料而仍成功.** 執行檔每次前進 128 位元組尋找下一筆記錄,標頭毀損之記錄被略過;記錄之間多出或缺少之位元組數不是 128 之倍數者,其後完好之記錄亦全部被略過.這兩種都有 `skip` 診斷,需要完整資料者請以 `funLog` 接收並自行處置.以下情形沒有診斷:只有取樣值毀損而標頭完好者;整筆被零或空白取代者;標頭未載記錄長度(無 blockette 1000)之記錄以後;舊式封裝檔.檔尾之補零、空白記錄與 SEED 控制標頭不算略過.
+- **檔尾之記錄不完整者**:其餘記錄照常回傳並有 `warn` 或 `skip` 診斷;剩餘長度恰為 2 之次方(128 位元組以上)者,執行檔視為錯誤,整個 reject.
+- **同一頻道有起始時刻相同之數段者**(如重複之記錄),輸出檔同名而互相覆蓋,一律 reject.請先去除重複之記錄或分成數個檔再轉檔.
+- **取樣率為 0 或沒有取樣值之記錄**沒有輸出檔,不會出現在結果中;全部記錄皆如此者 reject.
+- **浮點取樣值之有效位數**由執行檔決定:32 位元浮點保留 8 位有效數字,64 位元浮點保留 10 位.
+- **輸出檔逾 536870888 位元組(約 512 MiB)者**無法讀入,請給 `readWithData: false`,再以串流自行讀取 `path` 之檔.
+- **`name`(輸出檔名)只供辨識**,時刻以 `heads.start_time` 為準:1970 年以前且含小數秒者,檔名之小數秒為負值(如 `…T000000.-750000.csv`).
+
 ## Breaking changes
+
+Since the version after 1.0.107:
+
+- **An error reported by the converter now rejects the call, even when it wrote output files.** The converter ends with exit code 0 after errors such as a record it can not decode, a channel it can not write, or a last record cut to 128, 256, … bytes. Before, the call resolved with the files that were written (missing channels, missing records or wrong samples), without notice, and with a diagnostic only when the exit code was not 0. It now rejects with a string that starts with `the converter reported an error, the output files may be incomplete`, also with `readWithData: false`. To use what was written anyway, take the output folder from the last line of the string and read its `.csv` files; to know what was wrong, give `funLog` or `logDetail: true`.
+- **Channels whose codes differ only in letter case now reject** with a string that starts with `some channels differ only in letter case and their output files overwrote each other`. Before, one of them was missing and the other one could be returned under the name of the missing one. Split such a file by channel before the conversion.
+- **Parts of one channel that start at the same time (for example repeated records) now reject** with a string that starts with `some parts of a channel start at the same time and their output files overwrote each other`. Before, only one of the parts was returned, not always the longest one. Remove the repeated records or split the file before the conversion.
+- **An output file of more than 536870888 bytes now rejects** with a string that starts with `the output file is too large to read, set opt.readWithData to false`. Before, it rejected with `can not read the output file`, which did not tell what to do. Give `readWithData: false` and read the file as a stream.
+- **An output file of a text channel that does not end with the line break of the converter now rejects** with `can not parse the output file`. Before, its last byte was dropped without a check.
+- **The rejection string is never empty.** When the converter wrote neither a file nor a message (every record has a sample rate of 0 or no sample), the string now starts with `the converter wrote no output file`; before, it started with an empty line. Code that looked for the empty line must look for this text.
+- **New diagnostics on successful calls:** `warn`, `skip` and `scan` (see 〈診斷〉). They do not change the result, but they appear on the console when `funLog` is not given. Before, these cases gave no notice.
+- **The detail of the `read` diagnostic is now the original error of Node.js** (with the path, only with `logDetail` or `funLog`). Before, it was an error with the fixed text only.
+- **A relative `fp` is resolved at the call.** Before, it was resolved again after the executable had been obtained, so a `process.chdir()` in between made the call fail or read another file of the same name. The same holds for a relative temporary folder.
 
 Since the version after 1.0.104:
 

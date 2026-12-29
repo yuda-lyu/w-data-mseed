@@ -9,6 +9,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 import wds from '../src/WDataMseed.mjs'
 import { setBinEnv } from './tools/binEnv.mjs'
 import netGuard from './tools/netGuard.mjs'
+import { makeRecord as record } from './tools/makeRecord.mjs'
 
 
 function isWindows() {
@@ -20,7 +21,7 @@ function isWindows() {
 //  O1. fdOutPre給了而無效即拒(字串reject), 先於取得執行檔與建立任何夾; undefined、null為未給
 //  O2. 其餘鍵無效取預設; opt給了而非一般物件即拒; 只讀自有屬性, 每鍵只讀一次, 業務鍵先於debug與診斷鍵
 //  D1. 預設只輸出固定標籤與安全摘要, 不含路徑、原錯誤與執行檔原文; logDetail恰為true輸出細節; funLog取代主控台
-//  D2. 執行檔之診斷只在仍有輸出檔時輸出(無輸出檔時reject字串已帶同一訊息)
+//  D2. 執行檔之診斷只在仍有輸出檔時輸出(無輸出檔時reject字串已帶同一訊息); 回報錯誤而仍有輸出檔者以固定字串reject, 執行檔之訊息只在細節
 //  F1. 輸出夾建立失敗、讀輸出檔失敗皆以字串reject; 前者不附保留夾, 後者附且夾存在; 清理失敗仍resolve
 //  L1. fp可為指向檔案之連結
 //  T1. 文字頻道(field_type恰為ASCII): records為空陣列, text為記錄之原文(只去除執行檔所加之末位換行), 內容全是數字者亦同; 數字頻道與不明之field_type之text為空字串
@@ -29,6 +30,8 @@ function isWindows() {
 //  P1. 資料列還原(R-ROWS; 只適用於數字頻道): 有效數字照舊轉為Number; 執行檔對浮點資料寫出之nan、-nan、inf、-inf還原為NaN、NaN、Infinity、-Infinity, 進位後超出範圍之最大值還原為正負Number.MAX_VALUE
 //  P2. 其餘非數字列(含資料中間之空行)整檔失敗: 固定字串加保留夾, 診斷摘要只有列號, 原文(截斷)只在細節; 檔尾空行不算資料列
 //  P3. 數字頻道之輸出檔須以換行結尾, 否則末列未寫完(可能少了末幾位數字而仍是數字): 整檔失敗, 診斷摘要只有列號; 非數字列與列數不符先報
+//  P4. 文字頻道之輸出檔末位元組須為執行檔所加之換行, 否則檔尾被截或標頭不完整: 整檔失敗, 形式同P3; 位元組數不符先報
+//  G1. 每個輸出檔只讀一次; 位元組數逾Node單一字串之長度上限者於讀取之前即以固定字串reject
 describe(`WDataMseed (options and diagnostics)`, function() {
     this.timeout(60000)
 
@@ -45,6 +48,9 @@ describe(`WDataMseed (options and diagnostics)`, function() {
     let bkTmp = { TEMP: process.env.TEMP, TMP: process.env.TMP }
     let spawnOri = cp.spawn
     let nSpawn = 0
+
+    //wrote, 執行檔每寫完一個輸出檔所印之一列
+    let wrote = (n = 1) => 'Wrote 2 samples for A\n'.repeat(n)
 
     //MARK, 注入之原生錯誤與執行檔輸出所帶之字樣, 預設輸出不得出現
     let MARK = 'raw-text-of-the-origin'
@@ -85,7 +91,7 @@ describe(`WDataMseed (options and diagnostics)`, function() {
     }
     let writeOk = (cwd) => {
         fs.writeFileSync(path.join(cwd, 'o.csv'), csv)
-        return { code: 0, text: 'ok' }
+        return { code: 0, text: wrote() }
     }
 
     //fakeFiles, 假子行程寫出指定之輸出檔{ 檔名: 內容 }
@@ -93,7 +99,7 @@ describe(`WDataMseed (options and diagnostics)`, function() {
         for (let [name, c] of Object.entries(files)) {
             fs.writeFileSync(path.join(cwd, name), c)
         }
-        return { code: 0, text: 'ok' }
+        return { code: 0, text: wrote(Object.keys(files).length) }
     })
 
     //native, 模擬帶路徑之Node原生錯誤
@@ -178,6 +184,11 @@ describe(`WDataMseed (options and diagnostics)`, function() {
         }
         return c
     }
+    //patchSize, 使輸出檔o.csv之大小(statSync)看似為n, 其餘屬性與內容不變
+    let patchSize = (n) => {
+        let ori = fs.statSync
+        return patchFs('statSync', (p) => path.basename(p) === 'o.csv', (...a) => Object.assign(ori.apply(fs, a), { size: n }))
+    }
     let inTmp = (p) => path.dirname(path.resolve(p)).toLowerCase() === fdTmp.toLowerCase()
 
     //各失敗階段: setup佈置並回傳patchFs之結果(無則null), res為預期結果, label與safe為預期之診斷(null為不輸出), detail檢查細節
@@ -210,6 +221,7 @@ describe(`WDataMseed (options and diagnostics)`, function() {
                 writeOk(cwd)
                 return { code: 1, text: `Error reading ${cwd}\\temp.mseed ${MARK}` }
             }),
+            rejectHead: 'the converter reported an error, the output files may be incomplete\n',
             label: '[w-data-mseed] the converter reported an error but wrote output files',
             safe: { step: 'exec', errType: 'string' },
             detail: (d) => assert.equal(/^code\[1\]:\nError reading .+\\temp\.mseed raw-text-of-the-origin$/.test(d), true, d),
@@ -221,11 +233,54 @@ describe(`WDataMseed (options and diagnostics)`, function() {
             label: null,
         },
         {
+            name: 'exec with output, an error with exit code 0',
+            setup: () => fake((cwd) => {
+                writeOk(cwd)
+                return { code: 0, text: `Error adding entry data for ${MARK} to output file\n` }
+            }),
+            rejectHead: 'the converter reported an error, the output files may be incomplete\n',
+            label: '[w-data-mseed] the converter reported an error but wrote output files',
+            safe: { step: 'exec', errType: 'string' },
+            detail: (d) => assert.equal(d.trimEnd(), `Error adding entry data for ${MARK} to output file`),
+        },
+        {
+            name: 'warn',
+            setup: () => fake((cwd) => ({ ...writeOk(cwd), text: `${MARK}: Warning: a\r\n${wrote()}\n   b ${cwd}\n` })),
+            label: '[w-data-mseed] the converter reported a warning',
+            safe: { step: 'warn' },
+            detail: (d) => assert.equal(/^raw-text-of-the-origin: Warning: a\n {3}b .+$/.test(d), true, d),
+        },
+        {
+            name: 'overwrite',
+            setup: () => fake((cwd) => ({ ...writeOk(cwd), text: wrote(2) })),
+            rejectHead: 'some parts of a channel start at the same time and their output files overwrote each other\n',
+            label: '[w-data-mseed] the converter wrote fewer output files than it reported',
+            safe: { step: 'overwrite', expected: 2, actual: 1 },
+            detail: (d) => assert.deepEqual(d, { SIDs: ['A', 'A'], names: ['o.csv'] }),
+        },
+        {
+            name: 'overwrite, letter case',
+            setup: () => fake((cwd) => ({ ...writeOk(cwd), text: 'Wrote 2 samples for A\nWrote 2 samples for a\n' })),
+            rejectHead: 'some channels differ only in letter case and their output files overwrote each other\n',
+            label: '[w-data-mseed] the converter wrote fewer output files than it reported',
+            safe: { step: 'overwrite', expected: 2, actual: 1 },
+            detail: (d) => assert.deepEqual(d, { SIDs: ['A', 'a'], names: ['o.csv'] }),
+        },
+        {
+            name: 'scan',
+            setup: () => patchFs('openSync', (p) => path.basename(p) === 'temp.mseed', (p) => {
+                throw native('EACCES', p)
+            }),
+            label: '[w-data-mseed] can not check the input file',
+            safe: { step: 'scan', errType: 'Error', errCode: 'EACCES' },
+            detail: isNative('EACCES'),
+        },
+        {
             name: 'list',
             setup: () => patchFs('readdirSync', inTmp, (p) => {
                 throw native('EACCES', p)
             }),
-            rejectHead: 'ok',
+            rejectHead: 'Wrote 2 samples for A',
             label: '[w-data-mseed] can not list the output folder',
             safe: { step: 'list', errType: 'Error', errCode: 'EACCES' },
             detail: (d) => assert.equal(d.code, 'EACCES'),
@@ -234,22 +289,30 @@ describe(`WDataMseed (options and diagnostics)`, function() {
             name: 'read a folder',
             setup: () => fake((cwd) => {
                 fs.mkdirSync(path.join(cwd, 'o.csv'))
-                return { code: 0, text: 'ok' }
+                return { code: 0, text: wrote() }
             }),
-            rejectHead: 'can not read the output file',
+            rejectHead: 'can not read the output file\n',
             label: '[w-data-mseed] can not read the output file',
             safe: { step: 'read', errType: 'Error', errCode: 'EISDIR' },
-            detail: (d) => assert.equal(d.code, 'EISDIR'),
+            detail: (d) => assert.deepEqual([d.code, /^EISDIR: /.test(d.message)], ['EISDIR', true], d.message),
         },
         {
             name: 'read without permission',
             setup: () => patchFs('readFileSync', (p) => path.basename(p) === 'o.csv', (p) => {
                 throw native('EACCES', p)
             }),
-            rejectHead: 'can not read the output file',
+            rejectHead: 'can not read the output file\n',
             label: '[w-data-mseed] can not read the output file',
             safe: { step: 'read', errType: 'Error', errCode: 'EACCES' },
-            detail: (d) => assert.equal(d.code, 'EACCES'),
+            detail: isNative('EACCES'),
+        },
+        {
+            name: 'read, too large',
+            setup: () => patchSize(2 ** 29 - 23),
+            rejectHead: 'the output file is too large to read, set opt.readWithData to false\n',
+            label: '[w-data-mseed] the output file is too large to read',
+            safe: { step: 'read', expected: 2 ** 29 - 24, actual: 2 ** 29 - 23 },
+            detail: (d) => assert.deepEqual(d, { name: 'o.csv', size: 2 ** 29 - 23 }),
         },
         {
             name: 'parse',
@@ -279,14 +342,14 @@ describe(`WDataMseed (options and diagnostics)`, function() {
             name: 'read the bytes of a text channel',
             setup: () => {
                 fakeFiles({ 'o.csv': textOf(MARK) })
-                return patchFs('readFileSync', (p, enc) => path.basename(p) === 'o.csv' && enc !== 'utf8', (p) => {
+                return patchFs('readFileSync', (p) => path.basename(p) === 'o.csv', (p) => {
                     throw native('EACCES', p)
                 })
             },
             rejectHead: 'can not read the output file\n',
             label: '[w-data-mseed] can not read the output file',
             safe: { step: 'read', errType: 'Error', errCode: 'EACCES' },
-            detail: (d) => assert.equal(d.code, 'EACCES'),
+            detail: isNative('EACCES'),
         },
         {
             name: 'clean',
@@ -590,31 +653,25 @@ describe(`WDataMseed (options and diagnostics)`, function() {
         })
     }
 
+    //文字頻道: 位元組數與sample_count相符而末位元組不是執行檔所加之換行
+    for (let [name, c, line, text] of [
+        ['the line break of the converter is replaced', Buffer.concat([textOf('abc').subarray(0, -1), Buffer.from(' ')]), 10, 'abc '],
+        ['a text of several lines', Buffer.concat([textOf('a\nb').subarray(0, -1), Buffer.from('x')]), 11, 'bx'],
+        ['the file ends after the column name', textOf('', 0).subarray(0, -1), 10, ''],
+        ['the file ends within the column name', textOf('', 0).subarray(0, -3), 9, 'Sampl'],
+    ]) {
+        it(`rejects the whole file when the output file of a text channel does not end with the line break of the converter: ${name}`, async function() {
+            await rejectCount(c, { line }, { line, text, lineBreak: false })
+        })
+    }
+
     it(`does not parse the output files when readWithData=false`, async function() {
         fakeFiles({ 'o.csv': csvOf(['abc']) })
         let r = await run(fpIn, { readWithData: false })
         assert.deepEqual([r.ok, r.v, r.logs], [true, [{ name: 'o.csv', path: path.join(kept()[0], 'o.csv'), data: null }], []])
     })
 
-    //record, 自製一筆512位元組之記錄: 沿用樣本首筆之標頭(200 Hz), 改encoding、筆數、頻道與資料區(big endian); opt.ms為起始時刻往後之毫秒, opt.rate0為取樣率0
-    let record = (enc, n, data, cha = 'HNE', opt = {}) => {
-        let b = Buffer.from(fs.readFileSync(path.resolve('./test/g.mseed')).subarray(0, 512))
-        let offData = b.readUInt16BE(44)
-        let offBlk = b.readUInt16BE(46)
-        b[offBlk + 4] = enc
-        b[offBlk + 5] = 1
-        b.writeUInt16BE(n, 30)
-        b.write(cha, 15, 'latin1')
-        b.fill(0, offData)
-        data.copy(b, offData)
-        if (opt.ms) {
-            b.writeUInt16BE(b.readUInt16BE(28) + opt.ms * 10, 28) //單位0.1毫秒
-        }
-        if (opt.rate0) {
-            b.fill(0, 32, 36)
-        }
-        return b
-    }
+    //recordText, 自製一筆文字記錄(encoding 0, 頻道LOG)
     let recordText = (data, opt) => record(0, Buffer.from(data).length, Buffer.from(data), 'LOG', opt)
     let nameLog = 'SE.RST01.00.LOG.D.2020-09-17T013552.000000.csv'
     let headsLog = (count) => ({ dataset: 'GeoCSV 2.0', SID: 'SE_RST01_00_LOG', sample_count: String(count), sample_rate_hz: '200', start_time: '2020-09-17T01:35:52.000000Z', field_unit: 'Counts', field_type: 'ASCII' })
@@ -697,7 +754,101 @@ describe(`WDataMseed (options and diagnostics)`, function() {
         let r = await realRun(Buffer.concat([num, recordText('abc', { rate0: true })]), {})
         assert.deepEqual([r.ok, r.v.map((v) => [v.data.heads.SID, v.data.records, v.data.text])], [true, [['SE_RST01_00_HNE', [1.5], '']]])
         let r2 = await realRun(recordText('abc', { rate0: true }), {})
-        assert.deepEqual([r2.ok, r2.v], [false, `\noutput folder kept for inspection: ${kept()[0]}`])
+        assert.deepEqual([r2.ok, r2.v], [false, `the converter wrote no output file\noutput folder kept for inspection: ${kept()[0]}`])
+    })
+
+    it(`rejects with a fixed string when the converter writes no output file and only blanks`, async function() {
+        for (let text of ['', '\n', ' \r\n']) {
+            fake(() => ({ code: 0, text }))
+            let r = await run(fpIn, {})
+            assert.deepEqual([r.ok, r.v, r.logs], [false, `the converter wrote no output file\noutput folder kept for inspection: ${kept()[0]}`, []])
+            fs.rmSync(kept()[0], { recursive: true, force: true })
+        }
+    })
+
+    //執行檔之訊息中代表錯誤之全部形式(離開碼0): 逐一斷言reject; 其餘文字只出警告診斷
+    for (let line of [
+        'Error: msr_unpack_data(A): only decoded 1 samples of 2 expected',
+        'Error reading x: No SEED data detected',
+        `Error, unrecognized sample type: 'x'`,
+        'Unrecognized sample type: x',
+        'Cannot open output file: a.csv (No such file or directory)',
+        'Error adding entry data for a.csv to output file',
+    ]) {
+        it(`treats this line of the converter as an error, wherever it stands: ${line}`, async function() {
+            for (let text of [`${line}\n${wrote()}`, `${wrote()}${line}`, `${wrote()}${line}\r\n`]) {
+                fake((cwd) => ({ ...writeOk(cwd), text }))
+                let r = await run(fpIn, {})
+                assert.deepEqual([r.ok, r.v], [false, `the converter reported an error, the output files may be incomplete\noutput folder kept for inspection: ${kept()[0]}`])
+                fs.rmSync(kept()[0], { recursive: true, force: true })
+            }
+        })
+    }
+
+    for (let line of [
+        'Truncated record at byte offset 1024, filesize 1200: x',
+        'A: Warning: Data integrity check for Steim1 failed, Last sample=1, Xn=2',
+        '[A.B.C.D] Reported sample rate different than derived rate (1 versus 2)',
+        '   Consider using the -dr option to use the sample rate derived from the series',
+        'some error: Error: this one is not at the start of the line',
+        'xWrote 2 samples for A',
+        'Wrote x samples for A',
+    ]) {
+        it(`treats this line of the converter as a warning: ${line}`, async function() {
+            let calls = []
+            fake((cwd) => ({ ...writeOk(cwd), text: `${line}\n${wrote()}` }))
+            let r = await run(fpIn, { funLog: (...a) => calls.push(a) })
+            assert.deepEqual([r.ok, r.v, calls], [true, resOk, [['[w-data-mseed] the converter reported a warning', { step: 'warn' }, line]]])
+        })
+    }
+
+    it(`gives the warnings before the diagnostic of an overwritten output file, one diagnostic each`, async function() {
+        let calls = []
+        fake((cwd) => ({ ...writeOk(cwd), text: `w1\n${wrote(3)}w2\n` }))
+        let r = await run(fpIn, { funLog: (...a) => calls.push(a) })
+        assert.deepEqual([r.ok, calls.map((v) => [v[1].step, v[2]])], [false, [['warn', 'w1\nw2'], ['overwrite', { SIDs: ['A', 'A', 'A'], names: ['o.csv'] }]]])
+    })
+
+    it(`reads an output file whose size is exactly the limit`, async function() {
+        let c = patchSize(2 ** 29 - 24)
+        let r = null
+        try {
+            r = await run(fpIn, {})
+        }
+        finally {
+            c.restore()
+        }
+        assert.deepEqual([r.ok, r.v, r.logs, c.n >= 1], [true, resOk, [], true])
+    })
+
+    it(`does not check the size of the output files when readWithData=false`, async function() {
+        let c = patchSize(2 ** 40)
+        let r = null
+        try {
+            r = await run(fpIn, { readWithData: false })
+        }
+        finally {
+            c.restore()
+        }
+        assert.deepEqual([r.ok, r.logs, r.v.map((v) => v.name)], [true, [], ['o.csv']])
+    })
+
+    it(`reads each output file once, for numeric and text channels`, async function() {
+        fakeFiles({ 'a.csv': csv, 'b.csv': textOf('abc') })
+        let ori = fs.readFileSync
+        let ns = []
+        let c = patchFs('readFileSync', (p) => path.extname(p) === '.csv', (...a) => {
+            ns.push(path.basename(a[0]))
+            return ori.apply(fs, a)
+        })
+        let r = null
+        try {
+            r = await run(fpIn, {})
+        }
+        finally {
+            c.restore()
+        }
+        assert.deepEqual([r.ok, r.v.map((v) => [v.data.records, v.data.text]), ns.sort()], [true, [[[1.5, -2], ''], [[], 'abc']], ['a.csv', 'b.csv']])
     })
 
     //offline, 於無快取之離線環境執行: 選項檢查若晚於取得執行檔, 所得即為E_OFFLINE_MISSING

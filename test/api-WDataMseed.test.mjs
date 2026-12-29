@@ -4,9 +4,11 @@ import path from 'path'
 import assert from 'assert'
 import cp from 'child_process'
 import { EventEmitter } from 'events'
+import { pathToFileURL } from 'url'
 import wds from '../src/WDataMseed.mjs'
 import { setBinEnv, readManifest, getBundle, bundleId } from './tools/binEnv.mjs'
 import netGuard from './tools/netGuard.mjs'
+import { makeRecord, f64 } from './tools/makeRecord.mjs'
 
 
 function isWindows() {
@@ -444,6 +446,32 @@ describe(`WDataMseed (executable obtained by ensureBins)`, function() {
         assert.strict.deepStrictEqual(fs.readdirSync(fdElse), [])
         assert.strict.equal(path.isAbsolute(fd), true)
         assert.strict.equal(out.err.includes(fd), true, out.err)
+    })
+
+    //規則帳本R-RUN R10: fp、輸出夾位置於呼叫當下即轉為絕對路徑, 等待期間工作路徑改變不影響
+    it(`uses the input file and the temporary folder which relative paths meant at the call, when the working directory changes while it waits`, function() {
+        //於子行程內改變工作路徑, 不影響本行程
+        let fdA = path.join(fdt, 'cwd-a')
+        let fdB = path.join(fdt, 'cwd-b')
+        for (let [fd, v] of [[fdA, 1], [fdB, 2]]) {
+            fs.mkdirSync(fd, { recursive: true })
+            fs.writeFileSync(path.join(fd, 'rel.mseed'), makeRecord(5, 1, f64([v])))
+        }
+        for (let withB of [true, false]) {
+            if (!withB) {
+                fs.rmSync(path.join(fdB, 'rel.mseed'))
+            }
+            let r = cp.spawnSync(process.execPath, [path.resolve('test/tools/childChdir.mjs'), pathToFileURL(path.resolve('src/WDataMseed.mjs')).href, 'rel.mseed', fdB], {
+                cwd: fdA,
+                env: { ...process.env, TEMP: 'rel-tmp', TMP: 'rel-tmp' },
+                windowsHide: true,
+                encoding: 'utf8',
+            })
+            let out = JSON.parse(r.stdout.split('#RESULT#')[1])
+            assert.strict.deepStrictEqual([out.err, out.records, out.cwd], [null, [[1]], fdB])
+            assert.strict.deepStrictEqual(out.dirs, [path.join(fdA, 'rel-tmp')])
+            assert.strict.equal(fs.existsSync(path.join(fdB, 'rel-tmp')), false)
+        }
     })
 
     it(`creates the output folder in os.tmpdir() with the prefix fdOutPre (default '_'), never in the working directory of the caller, and keeps the files when readWithData=false`, async function() {

@@ -354,6 +354,20 @@ describe(`ensureBins (bundle mseed2ascii)`, function() {
         assert.strict.equal(fs.existsSync(path.join(fd, 'cygz.dll')), false) //離線失敗不補檔
     })
 
+    it(`cacheDir holds the group directly and W_BIN_CACHE has the package name in between; what is prepared with cacheDir <folder>/<package name> is read with W_BIN_CACHE=<folder>, and as a mirror`, async function() {
+        let r = await ensureBins({ fetch: fetchLocal, cacheDir: path.join(cacheDir, manifest.pkg), mirror: '', offline: false })
+        assert.strict.equal(r.mseed2ascii, path.join(cacheDir, manifest.pkg, id))
+
+        //同一資料夾改由環境變數指定
+        process.env.W_BIN_CACHE = cacheDir
+        let r2 = await ensureBins({ fetch: noNet, mirror: '', offline: true })
+        assert.strict.equal(r2.mseed2ascii, path.join(cacheDir, manifest.pkg, id))
+
+        //作為鏡像
+        let r3 = await ensureBins({ fetch: noNet, cacheDir: path.join(cacheDir, 'other'), mirror: cacheDir, offline: true })
+        assert.strict.equal(r3.mseed2ascii, path.join(cacheDir, 'other', id))
+    })
+
     it(`T7: a tampered, truncated or deleted file in the cached group is refused and the whole group is fetched again (D4, M6)`, async function() {
         let r = await ensureBins({ fetch: fetchLocal, cacheDir, mirror: '', offline: false })
         let fd = r.mseed2ascii
@@ -401,7 +415,7 @@ describe(`ensureBins (bundle mseed2ascii)`, function() {
     })
 
     it(`derives the package root from the module location, not from the working directory (D3, E2)`, function() {
-        //子行程於他處工作目錄載入並離線呼叫: 預設快取位置須在本套件根之bin-cache/下
+        //子行程於他處工作目錄載入並離線呼叫: 預設快取位置須在本套件根之bin-cache/下(不論該處是否已有快取)
         let fdElse = fs.mkdtempSync(path.join(os.tmpdir(), 'wdm-cwd-'))
         let out = null
         try {
@@ -412,7 +426,7 @@ describe(`ensureBins (bundle mseed2ascii)`, function() {
             fs.rmSync(fdElse, { recursive: true, force: true })
         }
         assert.strict.equal(path.resolve(out.cwd).toLowerCase(), path.resolve(fdElse).toLowerCase()) //確認子行程確實在他處
-        assert.strict.equal(out.code, 'E_OFFLINE_MISSING', out.message)
+        assert.strict.equal(out.code === null || out.code === 'E_OFFLINE_MISSING', true, String(out.message))
         assert.strict.equal(out.cachePath, path.join(path.resolve('.'), 'bin-cache', id))
     })
 

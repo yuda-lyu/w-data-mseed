@@ -16,7 +16,6 @@ import fsIsFile from 'wsemi/src/fsIsFile.mjs'
 import fsCopyFile from 'wsemi/src/fsCopyFile.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
 import fsTreeFolder from 'wsemi/src/fsTreeFolder.mjs'
-import fsReadText from 'wsemi/src/fsReadText.mjs'
 import fsDeleteFolder from 'wsemi/src/fsDeleteFolder.mjs'
 import chkFsResult from 'wsemi/src/chkFsResult.mjs'
 import execProcess from 'wsemi/src/execProcess.mjs'
@@ -68,9 +67,19 @@ let SPECIAL_ROWS = new Map([
 ])
 
 
-//errParse, 輸出檔內容無法判讀之錯誤: 訊息為固定字串(隨reject回傳), 診斷用之資料放於parse: safe為摘要(不含輸出檔之內容), detail為細節
+//SIZE_TEXT_MAX, 可讀取之輸出檔之位元組數上限: 為Node單一字串之長度上限(buffer.constants.MAX_STRING_LENGTH, 2^29-24), 逾此者無法轉為字串
+let SIZE_TEXT_MAX = 2 ** 29 - 24
+
+
+//errData, 輸出檔不能採用之錯誤: msg為固定字串(隨reject回傳), 診斷用之資料放於diag: label為固定標籤, safe為摘要(含step; 不含輸出檔之內容), detail為細節
+function errData(msg, label, safe, detail) {
+    return Object.assign(new Error(msg), { diag: { label, safe, detail } })
+}
+
+
+//errParse, 輸出檔內容無法判讀之錯誤
 function errParse(safe, detail) {
-    return Object.assign(new Error('can not parse the output file'), { parse: { safe, detail } })
+    return errData('can not parse the output file', '[w-data-mseed] can not parse the output file', { step: 'parse', ...safe }, detail)
 }
 
 
@@ -84,12 +93,14 @@ function chkCount(name, sample_count, unit, actual) {
 }
 
 
-//chkEnd, 數字頻道之輸出檔須以換行結尾, 否則拋錯; lines為整檔以換行分列之結果
-//執行檔於每一列後皆寫換行, 檔尾沒有換行即表示末列未寫完: 末列可能只有前幾位數字而仍是數字, 由列數看不出來; 最後一個換行之後只有空白者不算未寫完
-function chkEnd(lines, name) {
+//chkEnd, 輸出檔須以換行結尾, 否則拋錯; lines為整檔以換行分列之結果, isText為是否文字頻道
+//數字頻道: 執行檔於每一列後皆寫換行, 檔尾沒有換行即表示末列未寫完: 末列可能只有前幾位數字而仍是數字, 由列數看不出來; 最後一個換行之後只有空白者不算未寫完
+//文字頻道: 執行檔於標頭9列與記錄之文字後再加一個換行, 故至少11列且最後一個換行之後須無任何字元(空白亦為文字之一部分)
+function chkEnd(lines, name, isText) {
     let line = lines.length
     let text = lines[line - 1]
-    if (text.trim() !== '') {
+    let b = isText ? line >= 11 && text === '' : text.trim() === ''
+    if (!b) {
         throw errParse({ line }, { name, line, text: strTruncate(text, 100), lineBreak: false })
     }
 }
@@ -104,14 +115,13 @@ function parseText(b, nHead) {
 }
 
 
-//readBytes, 讀檔為位元組, 結果之形狀同wsemi之檔案函數({ success }或{ error }), 供chkFsResult檢查
-function readBytes(fp) {
-    try {
-        return { success: fs.readFileSync(fp) }
+//readBytes, 讀輸出檔為位元組, 每檔只讀此一次; 讀取之前先看檔案大小, 逾上限即拋錯; 讀取失敗則拋出原錯誤
+function readBytes(fp, name) {
+    let n = fs.statSync(fp).size
+    if (n > SIZE_TEXT_MAX) {
+        throw errData('the output file is too large to read, set opt.readWithData to false', '[w-data-mseed] the output file is too large to read', { step: 'read', expected: SIZE_TEXT_MAX, actual: n }, { name, size: n })
     }
-    catch (err) {
-        return { error: err }
-    }
+    return fs.readFileSync(fp)
 }
 
 
@@ -139,6 +149,124 @@ function parseRows(lines, start, name) {
 }
 
 
+//ERROR_LINES, 執行檔(mseed2ascii 2.6與其libmseed)之訊息中代表讀取或寫入錯誤之列, 2026-12-29逐一核對其原始碼之全部訊息; 換執行檔版本時須重查
+//執行檔回報這些錯誤後仍以離開碼0結束並寫出其餘輸出檔, 故不能只看離開碼. 'Error: '為libmseed之錯誤等級, 不再細分: 同一訊息(如不明之blockette)可能無害, 亦可能使取樣值全錯, 由文字分不出來
+let ERROR_LINES = [
+    /^Error: /,
+    /^Error reading /,
+    /^Error, unrecognized /,
+    /^Unrecognized sample type: /,
+    /^Cannot open output file: /,
+    /^Error adding entry data for /,
+]
+
+
+//sortLines, 將執行檔之訊息分列歸類, 回傳{ hasError, warnings, SIDs }: SIDs為已寫出者(每個輸出檔一列`Wrote N samples for SID`), warnings為錯誤與已寫出者以外之全部非空白列
+function sortLines(msg) {
+    let r = { hasError: false, warnings: [], SIDs: [] }
+    for (let line of msg.split(/\r?\n/)) {
+        let m = /^Wrote \d+ samples for (.*)$/.exec(line)
+        if (m) {
+            r.SIDs.push(m[1])
+        }
+        else if (ERROR_LINES.some((re) => re.test(line))) {
+            r.hasError = true
+        }
+        else if (line.trim() !== '') {
+            r.warnings.push(line)
+        }
+    }
+    return r
+}
+
+
+//SIZE_STEP, 執行檔找不到記錄時每次前進之位元組數, 亦為記錄長度之下限; SIZE_RECORD_MAX為記錄長度之上限, 亦為走訪時每次讀入之位元組數
+//SIZE_HEAD, 判定一筆記錄之長度最多須看之位元組數(blockette之位置為16位元)
+let SIZE_STEP = 128
+let SIZE_RECORD_MAX = 2 ** 20
+let SIZE_HEAD = 2 ** 16 + 8
+
+
+//getRecordLength, 依執行檔判定記錄之方式(libmseed之ms_detect), 取b自位置p起之記錄長度: -1為不是記錄, 0為是記錄而標頭未載長度(無blockette 1000)
+function getRecordLength(b, p) {
+    if (!/^[\d \0]{6}[DRQM][ \0]$/.test(b.toString('latin1', p, p + 8)) || b[p + 24] > 23 || b[p + 25] > 59 || b[p + 26] > 60) {
+        return -1
+    }
+
+    //標頭之位元組序由年與日是否合理判定
+    let year = b.readUInt16LE(p + 20)
+    let day = b.readUInt16LE(p + 22)
+    let isLE = year >= 1900 && year <= 2100 && day >= 1 && day <= 366
+    let u16 = (i) => isLE ? b.readUInt16LE(p + i) : b.readUInt16BE(p + i)
+
+    //依blockette之鏈結找blockette 1000, 其記錄長度為2之次方
+    let i = u16(46)
+    while (i !== 0 && p + i + 8 <= b.length) {
+        if (u16(i) === 1000) {
+            let n = 1 << b[p + i + 6]
+            return n >= SIZE_STEP && n <= SIZE_RECORD_MAX ? n : -1
+        }
+        let next = u16(i + 2)
+        if (next !== 0 && next - 4 <= i) {
+            return -1
+        }
+        i = next
+    }
+    return 0
+}
+
+
+//findSkipped, 依執行檔尋找記錄之方式走訪輸入檔, 找出被略過而內容不是填補者, 回傳{ offset, bytes, size }(首處之位置、合計位元組數、檔案大小), 無則回傳null
+//執行檔略過時不作聲. 略過一段長度不是128之倍數之內容後, 其後之記錄皆對不上位置而全部被略過, 即使那些記錄本身完好
+//不算者: 補零、空白、空白記錄(6位數字後全為空白)、SEED控制標頭(V、A、S、T)至下一筆記錄止; 不判定者: 標頭未載長度之記錄以後, 及舊式封裝檔
+//檔尾不完整之記錄由執行檔自行回報, 其餘不足128位元組者執行檔不作聲, 於此計入
+function findSkipped(fp) {
+    let fd = fs.openSync(fp, 'r')
+    try {
+        let size = fs.fstatSync(fd).size
+        let buf = Buffer.alloc(Math.min(size, SIZE_RECORD_MAX))
+        let b = buf.subarray(0, 0) //已讀入之內容, 對應檔案之start至end
+        let start = 0
+        let end = 0
+        let offset = -1
+        let bytes = 0
+        let isControl = false
+        let pos = 0
+        while (pos < size) {
+            if (end < size && pos + SIZE_HEAD > end) {
+                start = pos
+                b = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, pos))
+                end = pos + b.length
+            }
+            let p = pos - start
+            if (pos === 0 && /^(PED|PSD|PLC|PQI|PLS)/.test(b.toString('latin1', 0, 3))) {
+                return null
+            }
+            let n = size - pos >= SIZE_STEP ? getRecordLength(b, p) : -1
+            if (n === 0 || pos + n > size) {
+                break
+            }
+            if (n > 0) {
+                isControl = false
+                pos += n
+                continue
+            }
+            let s = b.toString('latin1', p, p + SIZE_STEP)
+            isControl = isControl || /^\d{6}[VAST][ *]/.test(s)
+            if (!isControl && !/^[\0 ]*$|^[\d\0]{6} {42}[\0 ]*$/.test(s)) {
+                offset = offset < 0 ? pos : offset
+                bytes += s.length
+            }
+            pos += SIZE_STEP
+        }
+        return bytes > 0 ? { offset, bytes, size } : null
+    }
+    finally {
+        fs.closeSync(fd)
+    }
+}
+
+
 /**
  * 讀取miniSEED檔案，只能用於Windows作業系統
  *
@@ -146,26 +274,28 @@ function parseRows(lines, start, name) {
  *
  * 轉檔之暫存輸出夾建於作業系統暫存夾os.tmpdir()下(夾名為`${fdOutPre}<時間>-<亂數>`)，呼叫端之工作路徑內不會出現任何檔。轉檔成功且readWithData=true時刪除該夾；失敗時保留該夾供查找，reject之訊息末行附其絕對路徑(`output folder kept for inspection: <路徑>`)
  *
- * 轉檔子行程由wsemi之execProcess(spawn模式)啟動，以其cwd選項指向輸出夾(mseed2ascii之輸出檔寫在工作路徑)，不改本行程之process.cwd()，故多個轉換可併發。無輸出檔時之reject字串依來源為：離開碼非0為`code[N]:\n輸出`，無法啟動為`spawn[錯誤碼]:\noperation failed (code 錯誤碼)`(wsemi 1.9.66起帶錯誤碼之原生錯誤改為此固定詞彙，不再帶原生訊息原文；輸出夾於啟動前已不存在時為`spawn[ENOENT]:\ninvalid cwd: must be an existing folder`，wsemi 1.9.70起該訊息不帶cwd路徑)，離開碼為0而無輸出檔(如輸入非miniSEED)為mseed2ascii之輸出訊息
+ * 轉檔子行程由wsemi之execProcess(spawn模式)啟動，以其cwd選項指向輸出夾(mseed2ascii之輸出檔寫在工作路徑)，不改本行程之process.cwd()，故多個轉換可併發。無輸出檔時之reject字串依來源為：離開碼非0為`code[N]:\n輸出`，無法啟動為`spawn[錯誤碼]:\noperation failed (code 錯誤碼)`(輸出夾於啟動前已不存在時為`spawn[ENOENT]:\ninvalid cwd: must be an existing folder`)，離開碼為0而無輸出檔(如輸入非miniSEED)為mseed2ascii之輸出訊息，沒有訊息者為'the converter wrote no output file'
  *
- * @param {String} fp 輸入檔案路徑字串，指向檔案之連結亦可(讀取其所指之檔)；資料夾、懸空連結、不存在或含NUL者reject 'fp is not a file'
+ * mseed2ascii回報讀取或寫入錯誤後仍可能以離開碼0結束並寫出部分輸出檔，此時一律reject 'the converter reported an error, the output files may be incomplete'，不當成功回傳；其他訊息(如檔尾之記錄不完整)與未作聲而略過之部分只輸出診斷，結果照常回傳。輸出檔互相覆蓋者亦reject：頻道只差大小寫者為'some channels differ only in letter case and their output files overwrote each other'，同一頻道有起始時刻相同之數段者為'some parts of a channel start at the same time and their output files overwrote each other'。全部失敗訊息、診斷與已知限制詳見README〈用法〉
+ *
+ * @param {String} fp 輸入檔案路徑字串，相對路徑以呼叫當下之工作路徑為準，指向檔案之連結亦可(讀取其所指之檔)；資料夾、懸空連結、不存在或含NUL者reject 'fp is not a file'
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件，只讀其自有屬性，每鍵只讀一次，預設{}；給了而非一般物件(字串、陣列、類別實例等)則reject 'invalid opt: must be a readable object'
  * @param {String} [opt.fdOutPre='_'] 輸入暫存輸出夾之夾名前綴字串，預設'_'；為相對名稱時夾建於os.tmpdir()下，給絕對路徑則於該處建立；undefined與null視為未給，給了而非字串或為空字串則reject 'invalid opt.fdOutPre: must be a non-empty string'，含NUL則reject 'invalid opt.fdOutPre: must not contain a NUL character'，皆先於取得執行檔與建立任何夾
  * @param {Boolean} [opt.readWithData=true] 輸入是否讀取輸出檔數據布林值，預設true；為false時保留輸出夾，回傳之各項path為輸出檔位置，由呼叫端自行刪除；給了而非布林值則取預設
- * @param {Boolean} [opt.logDetail=false] 輸入診斷是否於主控台輸出細節布林值，須為true才生效，預設false；診斷用於複製輸入檔失敗、輸入副本不存在、執行檔回報錯誤但仍有輸出檔、列舉輸出夾失敗、讀輸出檔失敗、輸出檔有非數字之資料列或資料量與sample_count不符、刪除輸出夾失敗，預設只輸出固定標籤與安全摘要(step、errType、errCode、line、expected、actual)，不含路徑、執行檔之輸出與輸出檔之內容；為true時改輸出細節(原錯誤、執行檔之輸出或該資料列之原文，可能含路徑)
+ * @param {Boolean} [opt.logDetail=false] 輸入診斷是否於主控台輸出細節布林值，須為true才生效，預設false；診斷用於複製輸入檔失敗、輸入副本不存在、列舉輸出夾失敗、執行檔回報錯誤但仍有輸出檔、執行檔之其他訊息、輸出檔被同名者覆蓋、輸入檔有被略過之部分或無法檢查有無被略過、讀輸出檔失敗或過大、輸出檔有非數字之資料列或資料量與sample_count不符、刪除輸出夾失敗，預設只輸出固定標籤與安全摘要(step、errType、errCode、line、expected、actual)，不含路徑、執行檔之輸出與輸出檔之內容；為true時改輸出細節(原錯誤、執行檔之輸出或該資料列之原文，可能含路徑)
  * @param {Function} [opt.funLog=null] 輸入診斷輸出函數，格式為(label, safe, detail)=>{}，給予時診斷只交給它而不寫主控台，label為固定標籤，safe為安全摘要，detail為細節；opt.debug之警告亦交給它，格式為(msg, { fn, reason, key })=>{}；給了而非函數則視為未給
- * @param {Boolean} [opt.debug=false] 輸入是否於opt.readWithData給了而無效時警告布林值，須為true才生效，預設false；未給opt.funLog時以console.warn輸出
- * @returns {Promise} 回傳Promise，resolve回傳陣列，每個輸出檔一項{ name, path, data }，data為{ heads, records, text }(readWithData=false時data為null)。數字頻道之records為數字陣列，浮點資料之NaN與正負無限大還原為NaN、Infinity、-Infinity(JSON.stringify會將三者轉為null)，text為空字串。文字頻道(heads.field_type為'ASCII'，記錄之encoding為0，如紀錄頻道)之records為空陣列，text為記錄之原文(含換行與控制字元)，以UTF-8解碼，非UTF-8之位元組成為U+FFFD而無法還原，需原位元組者以readWithData=false取得輸出檔自行讀取；此時heads.sample_count為位元組數，不是字元數。reject回傳錯誤訊息字串(輸出夾已建立後之錯誤，訊息末行附保留之輸出夾絕對路徑；輸出夾建立失敗為'can not create the output folder'，有系統錯誤碼者接' (code <錯誤碼>)'，不附輸出夾；讀輸出檔失敗以'can not read the output file'開頭；任一數字頻道之輸出檔有非數字之資料列，或任一輸出檔之資料量〔數字頻道為列數，文字頻道為位元組數〕與標頭之sample_count不符，則整個失敗，以'can not parse the output file'開頭)
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.readWithData給了而無效時警告布林值，須為true才生效，預設false；未給opt.funLog時以console.warn輸出；同一警告於每個行程只輸出一次
+ * @returns {Promise} 回傳Promise，resolve回傳陣列，每個輸出檔一項{ name, path, data }，data為{ heads, records, text }(readWithData=false時data為null)。數字頻道之records為數字陣列，浮點資料之NaN與正負無限大還原為NaN、Infinity、-Infinity(JSON.stringify會將三者轉為null)，text為空字串。文字頻道(heads.field_type為'ASCII'，記錄之encoding為0，如紀錄頻道)之records為空陣列，text為記錄之原文(含換行與控制字元)，以UTF-8解碼，非UTF-8之位元組成為U+FFFD而無法還原，需原位元組者以readWithData=false取得輸出檔自行讀取；此時heads.sample_count為位元組數，不是字元數。reject回傳錯誤訊息字串(輸出夾已建立後之錯誤，訊息末行附保留之輸出夾絕對路徑；輸出夾建立失敗為'can not create the output folder'，有系統錯誤碼者接' (code <錯誤碼>)'，不附輸出夾；讀輸出檔失敗以'can not read the output file'開頭；輸出檔逾536870888位元組〔Node單一字串之長度上限〕以'the output file is too large to read, set opt.readWithData to false'開頭；任一數字頻道之輸出檔有非數字之資料列，或任一輸出檔之資料量〔數字頻道為列數，文字頻道為位元組數〕與標頭之sample_count不符，則整個失敗，以'can not parse the output file'開頭)
  * @example
- * import wds from './src/WDataMseed.mjs'
+ * import WDataMseed from 'w-data-mseed'
  *
  * async function test() {
  *
- *     //fp
- *     let fp = './g.mseed'
+ *     //fp, 套件所附之樣本檔
+ *     let fp = './node_modules/w-data-mseed/test/g.mseed'
  *
- *     //wds
- *     let r = await wds(fp)
+ *     //WDataMseed
+ *     let r = await WDataMseed(fp)
  *     console.log(r)
  *     // [
  *     //   {
@@ -215,6 +345,12 @@ async function WDataMseed(fp, opt = {}) {
         return Promise.reject('fp is not a file')
     }
 
+    //fpAbs, fdOut, 於呼叫當下(任何等待之前)即轉為絕對路徑, 其後只用此值: 取得執行檔與轉檔期間呼叫端可能改變工作路徑, 相對路徑會指到別處
+    //fdOut建於作業系統暫存夾os.tmpdir()下(呼叫端之工作路徑不出現任何檔), 呼叫當下取值; fdOutPre為資料夾名前綴, 給絕對路徑時則於該處建立
+    let fpAbs = path.resolve(fp)
+    let fdOut = path.resolve(os.tmpdir(), `${fdOutPre}${now2strp()}-${genID(6)}`)
+    // console.log('fdOut', fdOut)
+
     //fnExe
     let fnExe = `mseed2ascii.exe`
 
@@ -236,10 +372,6 @@ async function WDataMseed(fp, opt = {}) {
     }
     // console.log('prog', prog)
 
-    //fdOut, 建於作業系統暫存夾os.tmpdir()下(呼叫端之工作路徑不出現任何檔), 呼叫當下取值; fdOutPre為資料夾名前綴, 給絕對路徑時則於該處建立
-    let fdOut = path.resolve(os.tmpdir(), `${fdOutPre}${now2strp()}-${genID(6)}`)
-    // console.log('fdOut', fdOut)
-
     //fsCreateFolder, 建立失敗則夾不存在, 訊息不附保留夾
     try {
         chkFsResult(fsCreateFolder(fdOut), 'can not create the output folder')
@@ -255,10 +387,10 @@ async function WDataMseed(fp, opt = {}) {
     let fpIn = path.resolve(fdOut, fnIn)
     // console.log('fpIn', fpIn)
 
-    //fsCopyFile, 其來源只收檔案本身, 故fp為連結時先取其所指之檔
+    //fsCopyFile, 其來源只收檔案本身, 故輸入為連結時先取其所指之檔
     let rc = null
     try {
-        rc = fsCopyFile(fsIsFile(fp) ? fp : fs.realpathSync(fp), fpIn)
+        rc = fsCopyFile(fsIsFile(fpAbs) ? fpAbs : fs.realpathSync(fpAbs), fpIn)
     }
     catch (err) {
         rc = { error: err }
@@ -306,13 +438,39 @@ async function WDataMseed(fp, opt = {}) {
     // console.log('rs(filter)', rs)
 
     //check
+    let msgAll = errTemp || msgExe
     if (size(rs) === 0) {
-        return rejectKeep(errTemp || msgExe, fdOut) //因無輸出檔, errTemp(或離開碼為0但無輸出檔時mseed2ascii之輸出訊息)可假設為錯誤訊息使用reject會傳並跳出, 且不刪除fdOut資料夾與其內輸入或可能之輸出檔, 供查找偵測之用, 訊息附fdOut之絕對路徑
+        return rejectKeep(msgAll.trim() === '' ? 'the converter wrote no output file' : msgAll, fdOut) //因無輸出檔, errTemp(或離開碼為0但無輸出檔時mseed2ascii之輸出訊息)可假設為錯誤訊息使用reject會傳並跳出, 且不刪除fdOut資料夾與其內輸入或可能之輸出檔, 供查找偵測之用, 訊息附fdOut之絕對路徑; 全部記錄皆無取樣值或取樣率為0者, 執行檔沒有任何訊息, 改用固定字串
     }
 
-    //執行檔回報錯誤而仍有輸出檔: 其訊息不會出現於回傳, 故輸出診斷(無輸出檔時已於上方隨reject帶出, 不重複)
-    if (errTemp !== null) {
-        diag('[w-data-mseed] the converter reported an error but wrote output files', { step: 'exec', ...diag.brief(errTemp) }, () => errTemp)
+    //執行檔回報錯誤而仍有輸出檔: 輸出檔可能不完整, 不當成功回傳; 其訊息(可能含路徑)不隨reject帶出, 只見於診斷(無輸出檔時已於上方隨reject帶出, 不重複)
+    let { hasError, warnings, SIDs } = sortLines(msgExe)
+    if (errTemp !== null || hasError) {
+        diag('[w-data-mseed] the converter reported an error but wrote output files', { step: 'exec', ...diag.brief(msgAll) }, () => msgAll)
+        return rejectKeep('the converter reported an error, the output files may be incomplete', fdOut)
+    }
+
+    //執行檔之其他訊息(如檔尾之記錄不完整), 不影響已轉出者, 只輸出診斷
+    if (size(warnings) > 0) {
+        diag('[w-data-mseed] the converter reported a warning', { step: 'warn' }, () => warnings.join('\n'))
+    }
+
+    //輸出檔少於執行檔所稱已寫出者, 即有同名而被覆蓋者: Windows之檔名不分大小寫, 只差大小寫之頻道會互蓋, 且留下之檔名與內容可能分屬二者, ; 同一頻道同起始時刻者只留下其中一段(未必是較長者). 二者之結果皆確定缺少資料, 故不當成功回傳
+    if (size(SIDs) > size(rs)) {
+        diag('[w-data-mseed] the converter wrote fewer output files than it reported', { step: 'overwrite', expected: size(SIDs), actual: size(rs) }, () => ({ SIDs, names: map(rs, 'name') }))
+        let isCase = new Set(map(SIDs, (v) => v.toLowerCase())).size < new Set(SIDs).size
+        return rejectKeep(isCase ? 'some channels differ only in letter case and their output files overwrote each other' : 'some parts of a channel start at the same time and their output files overwrote each other', fdOut)
+    }
+
+    //執行檔不作聲略過之部分, 只輸出診斷; 走訪失敗不影響已轉出者
+    try {
+        let skipped = findSkipped(fpIn)
+        if (skipped !== null) {
+            diag('[w-data-mseed] the converter skipped a part of the input file', { step: 'skip', expected: skipped.size, actual: skipped.size - skipped.bytes }, () => skipped)
+        }
+    }
+    catch (err) {
+        diag('[w-data-mseed] can not check the input file', { step: 'scan', ...diag.brief(err) }, () => err)
     }
 
     //map
@@ -359,11 +517,11 @@ async function WDataMseed(fp, opt = {}) {
 
     function readData(fp, name) {
 
-        //fsReadText
-        let c = chkFsResult(fsReadText(fp), 'can not read the output file')
+        //readBytes
+        let b = readBytes(fp, name)
 
         //lines
-        let lines = c.split('\n')
+        let lines = b.toString('utf8').split('\n')
         // console.log('lines', lines)
 
         //GeoCSV
@@ -471,10 +629,11 @@ async function WDataMseed(fp, opt = {}) {
         // console.log('kpHeads', kpHeads)
 
         //文字頻道(記錄之encoding為0), 內容不是數字: 原文放text, records為空陣列; 內容剛好全是數字者亦同
-        //另以位元組讀取: 已解碼之字串c遇非UTF-8之位元組即無法得知原位元組數
+        //由位元組b還原: 已解碼之字串遇非UTF-8之位元組即無法得知原位元組數
         if (field_type === 'ASCII') {
-            let { text, count } = parseText(chkFsResult(readBytes(fp), 'can not read the output file'), 9)
+            let { text, count } = parseText(b, 9)
             chkCount(name, sample_count, 'bytes', count)
+            chkEnd(lines, name, true)
             return {
                 heads: kpHeads,
                 records: [],
@@ -485,7 +644,7 @@ async function WDataMseed(fp, opt = {}) {
         //ds, 數字頻道(FLOAT、INTEGER, 及不明之field_type)
         let ds = parseRows(lines, 9, name)
         chkCount(name, sample_count, 'rows', ds.length)
-        chkEnd(lines, name)
+        chkEnd(lines, name, false)
         // console.log('ds[0]', ds[0], 'ds[1]', ds[1])
 
         return {
@@ -504,7 +663,7 @@ async function WDataMseed(fp, opt = {}) {
     //readWithData
     if (readWithData) {
 
-        //readData, 任一輸出檔讀取失敗、數字頻道有非數字之資料列或末列未寫完, 或資料量與標頭之sample_count不符, 即整個失敗, 並保留輸出夾
+        //readData, 任一輸出檔讀取失敗或過大、數字頻道有非數字之資料列、檔尾未寫完, 或資料量與標頭之sample_count不符, 即整個失敗, 並保留輸出夾
         try {
             rs = map(rs, (v) => {
                 return {
@@ -515,13 +674,12 @@ async function WDataMseed(fp, opt = {}) {
             })
         }
         catch (err) {
-            if (err.parse) {
-                diag('[w-data-mseed] can not parse the output file', { step: 'parse', ...err.parse.safe }, () => err.parse.detail)
+            if (err.diag) {
+                diag(err.diag.label, err.diag.safe, () => err.diag.detail)
+                return rejectKeep(err.message, fdOut)
             }
-            else {
-                diag('[w-data-mseed] can not read the output file', { step: 'read', ...diag.brief(err) }, () => err)
-            }
-            return rejectKeep(err.message, fdOut)
+            diag('[w-data-mseed] can not read the output file', { step: 'read', ...diag.brief(err) }, () => err)
+            return rejectKeep('can not read the output file', fdOut)
         }
 
         //fsDeleteFolder, 若readWithData=true則可刪除暫存資料夾; 刪除失敗不影響已讀得之數據, 只輸出診斷(細節附輸出夾位置, 供自行刪除)
