@@ -30,7 +30,7 @@ function isWindows() {
 //  P1. 資料列還原(R-ROWS; 只適用於數字頻道): 有效數字照舊轉為Number; 執行檔對浮點資料寫出之nan、-nan、inf、-inf還原為NaN、NaN、Infinity、-Infinity, 進位後超出範圍之最大值還原為正負Number.MAX_VALUE
 //  P2. 其餘非數字列(含資料中間之空行)整檔失敗: 固定字串加保留夾, 診斷摘要只有列號, 原文(截斷)只在細節; 檔尾空行不算資料列
 //  P3. 數字頻道之輸出檔須以換行結尾, 否則末列未寫完(可能少了末幾位數字而仍是數字): 整檔失敗, 診斷摘要只有列號; 非數字列與列數不符先報
-//  P4. 文字頻道之輸出檔末位元組須為執行檔所加之換行, 否則檔尾被截或標頭不完整: 整檔失敗, 形式同P3; 位元組數不符先報
+//  P4. 文字頻道之輸出檔末位元組須為執行檔所加之換行, 否則檔尾被截或標頭不完整: 整檔失敗, 形式同P3; 標頭之後有位元組者先於位元組數不符, 末位元組為換行而位元組數(含該換行)恰為sample_count者, 該換行屬文字自身, 亦為缺漏
 //  G1. 每個輸出檔只讀一次; 位元組數逾Node單一字串之長度上限者於讀取之前即以固定字串reject
 describe(`WDataMseed (options and diagnostics)`, function() {
     this.timeout(60000)
@@ -641,9 +641,10 @@ describe(`WDataMseed (options and diagnostics)`, function() {
     })
 
     for (let [name, c, expected, actual] of [
-        ['one byte less', textOf('abc', 4), 4, 3],
+        ['two bytes less', textOf('abc', 5), 5, 3],
         ['one byte more', textOf('abc', 2), 2, 3],
-        ['the last byte of the file is cut', textOf('a\nb\n').subarray(0, -1), 4, 3],
+        ['two bytes less, and the text ends with a line break', textOf('a\nb\n', 6), 6, 4],
+        ['no byte', textOf('abc').subarray(0, -4), 3, 0],
         ['sample_count is the number of characters but not of bytes', textOf('溫度', 2), 2, 6],
         ['sample_count is negative', textOf('abc', -3), null, 3],
         ['sample_count is a text', textOf('abc', MARK), null, 3],
@@ -653,17 +654,39 @@ describe(`WDataMseed (options and diagnostics)`, function() {
         })
     }
 
-    //文字頻道: 位元組數與sample_count相符而末位元組不是執行檔所加之換行
+    //文字頻道: 末位元組不是執行檔所加之換行, 不論位元組數是否相符
     for (let [name, c, line, text] of [
         ['the line break of the converter is replaced', Buffer.concat([textOf('abc').subarray(0, -1), Buffer.from(' ')]), 10, 'abc '],
         ['a text of several lines', Buffer.concat([textOf('a\nb').subarray(0, -1), Buffer.from('x')]), 11, 'bx'],
         ['the file ends after the column name', textOf('', 0).subarray(0, -1), 10, ''],
         ['the file ends within the column name', textOf('', 0).subarray(0, -3), 9, 'Sampl'],
+        ['the text ends with a line break of its own', textOf('a\nb\n').subarray(0, -1), 12, ''],
+        ['the text is a line break', textOf('\n').subarray(0, -1), 11, ''],
+        ['as many bytes as sample_count, the last one a line break', textOf('abc', 4), 11, ''],
+        ['the text is cut', textOf('abcdef').subarray(0, -4), 10, 'abc'],
+        ['the text is cut and sample_count is a text', textOf('abcdef', MARK).subarray(0, -4), 10, 'abc'],
     ]) {
         it(`rejects the whole file when the output file of a text channel does not end with the line break of the converter: ${name}`, async function() {
             await rejectCount(c, { line }, { line, text, lineBreak: false })
         })
     }
+
+    it(`rejects a text channel cut at any byte of its text`, async function() {
+        let t = '\na\n\nb\n\n'
+        let c = textOf(t)
+        let nHead = c.length - t.length - 1
+        for (let n = nHead; n < c.length; n++) {
+            fakeFiles({ 'o.csv': c.subarray(0, n) })
+            let calls = []
+            let r = await run(fpIn, { funLog: (...a) => calls.push(a) })
+            assert.deepEqual([r.ok, calls.length], [false, 1], String(n))
+
+            //截於文字中之換行之後者, 由位元組看不出與較短之文字有何不同, 回報位元組數不符
+            let isCount = n === nHead || (n < c.length - 1 && t[n - nHead - 1] === '\n')
+            assert.deepEqual([calls[0][2].lineBreak, calls[0][1].expected], isCount ? [undefined, t.length] : [false, undefined], String(n))
+            fs.rmSync(kept()[0], { recursive: true, force: true })
+        }
+    })
 
     it(`does not parse the output files when readWithData=false`, async function() {
         fakeFiles({ 'o.csv': csvOf(['abc']) })
@@ -755,6 +778,27 @@ describe(`WDataMseed (options and diagnostics)`, function() {
         assert.deepEqual([r.ok, r.v.map((v) => [v.data.heads.SID, v.data.records, v.data.text])], [true, [['SE_RST01_00_HNE', [1.5], '']]])
         let r2 = await realRun(recordText('abc', { rate0: true }), {})
         assert.deepEqual([r2.ok, r2.v], [false, `the converter wrote no output file\noutput folder kept for inspection: ${kept()[0]}`])
+    })
+
+    it(`names the same start time when the output files do not show channels which differ in letter case`, async function() {
+        let text = 'Wrote 2 samples for HNE\nWrote 2 samples for HNE\nWrote 2 samples for hne\n'
+        for (let write of [
+            (cwd) => fs.writeFileSync(path.join(cwd, 'HNE.D.csv'), ''),
+            (cwd) => fs.writeFileSync(path.join(cwd, 'HNE.D.csv'), csv),
+            (cwd) => fs.writeFileSync(path.join(cwd, 'HNE.D.csv'), setHead(csv, 'SID', 'HNE')),
+            (cwd) => fs.writeFileSync(path.join(cwd, 'HNE.D.csv'), setHead(csv, 'SID', 'hn')),
+            (cwd) => fs.writeFileSync(path.join(cwd, 'HNE.D.csv'), setHead(csv, 'SID', 'HnE')),
+            (cwd) => fs.mkdirSync(path.join(cwd, 'HNE.D.csv')),
+        ]) {
+            fake((cwd) => {
+                write(cwd)
+                fs.writeFileSync(path.join(cwd, 'hne.E.csv'), setHead(csv, 'SID', 'hne'))
+                return { code: 0, text }
+            })
+            let r = await run(fpIn, { funLog: () => {} })
+            assert.deepEqual([r.ok, r.v], [false, `some parts of a channel start at the same time and their output files overwrote each other\noutput folder kept for inspection: ${kept()[0]}`], String(write))
+            fs.rmSync(kept()[0], { recursive: true, force: true })
+        }
     })
 
     it(`rejects with a fixed string when the converter writes no output file and only blanks`, async function() {

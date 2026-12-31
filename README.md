@@ -25,7 +25,7 @@ A tool for miniSEED(mseed) data.
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
 | WDataMseed | fp, [opt], [opt.fdOutPre], [opt.readWithData], [opt.logDetail], [opt.funLog], [opt.debug] | 讀取miniSEED檔案，只能用於Windows作業系統 |
-| ensureBins | [opt] | 取得本套件之外部執行檔組mseed2ascii(mseed2ascii.exe與其相鄰之cygwin1.dll、cygz.dll): 首次使用時下載(或自鏡像取得)並以bin/manifest.json之SHA-256與大小逐檔校驗, 整組原子放入快取, 之後自快取取得(亦校驗) |
+| ensureBins | [opt] | 以WDataMseed.ensureBins取用(無具名匯出): 取得本套件之外部執行檔組mseed2ascii(mseed2ascii.exe與其相鄰之cygwin1.dll、cygz.dll): 首次使用時下載(或自鏡像取得)並以bin/manifest.json之SHA-256與大小逐檔校驗, 整組原子放入快取, 之後自快取取得(亦校驗) |
 
 <!-- wpt:api:end -->
 
@@ -91,7 +91,7 @@ The three files form one **bundle** (`mseed2ascii`): they are fetched, checked a
 
 - **First use**: the first call that needs the converter downloads the three files from `https://raw.githubusercontent.com/yuda-lyu/w-data-mseed/<commit>/bin/mseed2ascii/<file>`, checks each one against the SHA-256 and size in `bin/manifest.json`, and publishes the whole folder at once as `<package root>/bin-cache/<bundle id>/`. Nothing is downloaded when the package is installed. Later calls take the folder from the cache and check every file again before use (once per process, again if a file changes). If any file does not match, the whole bundle is fetched again and nothing from the bad download is left behind.
 - **`WDataMseed.ensureBins()`** does the same ahead of time (for example on a build machine) and resolves to `{ mseed2ascii: '<absolute path of the folder>' }`; the files are in `bins.bundles.mseed2ascii.files` (`'mseed2ascii.exe'`, `'cygwin1.dll'`, `'cygz.dll'`). It reads the environment variables below.
-- **Options of `ensureBins(opt)`** are those of `fsEnsureBins` of `wsemi` (`cacheDir`, `mirror`, `offline`, `onProgress`, …). They take precedence over the environment variables, but only for that one call: `WDataMseed()` has no such options and reads the environment variables only, so files put elsewhere by `cacheDir` are not found by it.
+- **Options of `ensureBins(opt)`** are `names`, `cacheDir`, `mirror`, `offline` and `onProgress`. They are the options of the same names of `fsEnsureBins` of `wsemi`, and take precedence over the environment variables, but only for that one call: `WDataMseed()` has no such options and reads the environment variables only, so files put elsewhere by `cacheDir` are not found by it.
   - The folder given in `cacheDir` holds the bundle directly, `<cacheDir>/<bundle id>/`; the folder given in `W_BIN_CACHE` has the package name in between, `<W_BIN_CACHE>/w-data-mseed/<bundle id>/`. To prepare with `cacheDir` what a later `W_BIN_CACHE=<folder>` or `W_BIN_MIRROR=<folder>` will read, give `cacheDir: '<folder>/w-data-mseed'`.
 - **Environment variables** (read by `ensureBins()` and by every call that converts):
   - `W_BIN_CACHE=<folder>`: keep the cache in `<folder>/w-data-mseed/<bundle id>/` instead of the package folder (use it when `node_modules` is read-only; several packages can share one folder).
@@ -196,8 +196,8 @@ console.log(JSON.stringify(r[0].data.text))
 | `fdOutPre` | `'_'` | 暫存輸出夾之夾名前綴,相對名稱建於 `os.tmpdir()` 下,絕對路徑則於該處建立;給了而無效即 reject |
 | `readWithData` | `true` | `false` 時不讀取輸出檔:`data` 為 `null`,`path` 為輸出檔位置,輸出夾由呼叫端自行刪除 |
 | `logDetail` | `false` | `true` 時診斷改輸出細節,可能含路徑與執行檔之訊息 |
-| `funLog` | `null` | 診斷輸出函數 `(label, safe, detail) => {}`,給予時診斷只交給它而不寫主控台 |
-| `debug` | `false` | `true` 時於 `readWithData` 給了而無效時警告.同一警告於每個行程只出現一次,其後之呼叫即使換了 `funLog` 亦不再出現(`wsemi` 選項讀取之共同行為) |
+| `funLog` | `null` | 輸出函數,給予時診斷與 `debug` 之警告只交給它而不寫主控台.兩者之引數不同:診斷為 `(label, safe, detail) => {}`(見〈診斷〉);`debug` 之警告為 `(msg, { fn, reason, key }) => {}`,只有兩個引數 |
+| `debug` | `false` | `true` 時於 `readWithData` 給了而無效時警告,有 `funLog` 者交給它,否則以 `console.warn` 輸出.同一警告於每個行程只出現一次,其後之呼叫即使換了 `funLog` 亦不再出現(`wsemi` 選項讀取之共同行為) |
 
 `fp` 與 `fdOutPre` 為相對路徑者,以呼叫當下之工作路徑與暫存夾為準,其後呼叫端改變工作路徑不影響.
 
@@ -224,7 +224,7 @@ console.log(JSON.stringify(r[0].data.text))
 | --- | --- |
 | 複製輸入檔失敗 | `fsCopyFile error` |
 | 複製後找不到輸入檔之副本 | `fpIn is not file` |
-| 執行檔無法啟動 | `spawn[<錯誤碼>]:\noperation failed (code <錯誤碼>)`;輸出夾已被他處刪除者為 `spawn[ENOENT]:\ninvalid cwd: must be an existing folder` |
+| 執行檔無法啟動 | `spawn[<錯誤碼>]:\noperation failed (code <錯誤碼>)`;輸出夾已被他處刪除者為 `spawn[ENOENT]:\ninvalid cwd: must be an existing folder`;輸出夾之絕對路徑逾 258 字元者為 `spawn[ENOENT]:\ninvalid cwd: must not be longer than 258 characters on Windows`,請縮短 `fdOutPre` 或暫存夾之路徑 |
 | 執行檔之離開碼不為 0 且沒有輸出檔 | `code[<離開碼>]:\n<執行檔之輸出>` |
 | 執行檔之離開碼為 0 而沒有輸出檔 | 執行檔之輸出原文,可能多行且含路徑,如輸入不是 miniSEED 時之 `Error reading <輸出夾>\temp.mseed: No SEED data detected`;輸出夾無法列舉時亦為執行檔之輸出原文 |
 | 執行檔沒有輸出檔也沒有訊息(記錄皆無取樣值或取樣率皆為 0) | `the converter wrote no output file` |
@@ -264,6 +264,12 @@ console.log(JSON.stringify(r[0].data.text))
 - **`name`(輸出檔名)只供辨識**,時刻以 `heads.start_time` 為準:1970 年以前且含小數秒者,檔名之小數秒為負值(如 `…T000000.-750000.csv`).
 
 ## Breaking changes
+
+Since the version after 1.0.108:
+
+- **The rejection for output files that overwrote each other names a cause that did happen.** `some channels differ only in letter case and their output files overwrote each other` is given when such channels wrote the same file. When a file has channels that differ only in letter case but start at different times, and one of them has parts that start at the same time, the string is `some parts of a channel start at the same time and their output files overwrote each other`. When both happened, either string may be given.
+- **SEED control headers with blanks or NUL characters in the sequence number, or a NUL character after the type, give no `skip` diagnostic.** These are the forms that the converter also takes in the header of a data record.
+- **The `parse` diagnostic of a text channel whose output file lacks the line break of the converter gives the line** (`line`, and `lineBreak: false` in the detail), also when the text itself ends with a line break or is cut. The rejection is the same: `can not parse the output file`.
 
 Since the version after 1.0.107:
 

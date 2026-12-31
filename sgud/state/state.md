@@ -2,8 +2,13 @@
 
 本檔只記現況(各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本),不寫過程;過程與教訓見 `sgud/exp/experience.md`,規則細節見 `sgud/rule/rulebook.md`。
 
-- 套件版本:`package.json` 為 1.0.107;發布與版號由維護者與主控決定。最近一次驗證(2026-12-29,晚於 1.0.107 之內容,含主控裁定之「輸出檔互相覆蓋一律 reject」;以重建之 `dist` 執行):全套 9 檔 322 案,321 passing、1 pending、0 failing。
-- 依賴現況:`wsemi ^1.9.129`、`w-package-tools ^1.1.46`(2026-12-29)。所依賴之 wsemi 行為:`fsEnsureBins` 之錯誤附 `rejectText`(R-BIN B7)、`execProcess` 之 `opt.cwd` 與固定詞彙(R-RUN R1、R4、R5)、列舉函數第 2 參數為設定物件(R-LIST-LEVEL)、`getDiag`(R-DIAG)、`getOptReader`(R-OPT)。
+- 套件版本:`package.json` 為 1.0.108;發布與版號由維護者與主控決定。
+- 最近一次驗證(2026-12-31 fi1952,外審發現之修正,R-RUN R8、R9、R-ROWS W7、W8、R-BIN B6;晚於 1.0.108 之內容,以 `src` 執行):
+  - 全套 9 檔 375 案,374 passing、1 pending、0 failing。`eslint`(`src`、`test`)0 問題。
+  - 覆蓋之成因、控制標頭、文字頻道缺換行三項,於改前版皆先紅,逐項改回舊寫法皆轉紅。
+  - 改動行之機械變異:首輪 121 項,殺死 106、存活 15(14 項等價,1 項為覆寫成因以 latin1 讀標頭之缺口,已改以 UTF-8 解讀並補案);其後改動之兩行另跑 17 項,殺死 11、存活 6 皆等價;自訂 10 項全殺。
+- 前一次驗證(2026-12-29,晚於 1.0.107 之內容,含主控裁定之「輸出檔互相覆蓋一律 reject」;以重建之 `dist` 執行):全套 9 檔 322 案,321 passing、1 pending、0 failing。
+- 依賴現況:以 `package.json` 為準。所依賴之 wsemi 行為:`fsEnsureBins` 之錯誤附 `rejectText`(R-BIN B7)、`execProcess` 之 `opt.cwd` 與固定詞彙(R-RUN R1、R4、R5)、列舉函數第 2 參數為設定物件(R-LIST-LEVEL)、`getDiag`(R-DIAG)、`getOptReader`(R-OPT)。
 
 ## 功能與規則、測試對照
 
@@ -12,8 +17,8 @@
 | `WDataMseed(fp, opt)`:miniSEED 轉 GeoCSV 並解析(僅 Windows) | R-RUN | `WDataMseed.test`(黃金檔 `test/g.json`)、`api-WDataMseed` | 完成 |
 | 轉檔子行程以 wsemi `execProcess(..., { cwd })` 指定輸出夾,不改 `process.cwd()`,併發互不干擾;輸出夾於啟動前消失時 reject 指向 cwd | R-RUN R1~R5 | `api-WDataMseed`(含全文相等之失敗訊息案、cwd 不存在案) | 完成 |
 | 臨時輸出夾建於 `os.tmpdir()`;失敗保留夾且 reject 訊息附其絕對路徑;建夾失敗、讀輸出檔失敗皆為字串 reject | R-RUN R4、R6 | `api-WDataMseed`(R6 四案)、`api-WDataMseedDiag` | 完成 |
-| 執行檔回報錯誤一律 reject;其他訊息、不作聲之略過出診斷;輸出檔互相覆蓋者 reject;相對路徑於呼叫當下定住 | R-RUN R4、R7~R10 | `api-WDataMseedInput`(真執行檔)、`api-WDataMseedDiag`、`api-WDataMseed`(相對路徑) | 完成(晚於 1.0.107) |
-| 輸出檔只讀一次、逾 536870888 位元組者讀前即拒、文字頻道亦驗檔尾 | R-ROWS W8~W10 | `api-WDataMseedDiag` | 完成(晚於 1.0.107) |
+| 執行檔回報錯誤一律 reject;其他訊息、不作聲之略過出診斷;輸出檔互相覆蓋者 reject,所報成因只看實際寫入同一檔之頻道(晚於 1.0.108);控制標頭之判定與執行檔之函式庫相同範圍(晚於 1.0.108);相對路徑於呼叫當下定住 | R-RUN R4、R7~R10 | `api-WDataMseedInput`(真執行檔)、`api-WDataMseedDiag`、`api-WDataMseed`(相對路徑) | 完成(晚於 1.0.107) |
+| 輸出檔只讀一次、逾 536870888 位元組者讀前即拒、文字頻道亦驗檔尾(缺換行者先於位元組數回報,晚於 1.0.108) | R-ROWS W8~W10 | `api-WDataMseedDiag` | 完成(晚於 1.0.107) |
 | README 與 JSDoc 之範例可直接執行;README 列出全部失敗訊息、診斷、選項與已知限制 | R-RUN R4、R-OPT O6、O7 | `api-readmeExamples` | 完成(晚於 1.0.107) |
 | 診斷輸出:主控台預設只印固定標籤與摘要,`opt.logDetail`、`opt.funLog` | R-DIAG | `api-WDataMseedDiag` | 完成(晚於 1.0.104) |
 | 輸出檔資料之還原:每項 `data` 為 `{ heads, records, text }`;數字頻道之 NaN、正負無限大如實回傳,其餘非數字列整檔失敗;文字頻道(encoding 0)之原文放 `text`;資料量須等於 `sample_count`(數字頻道為列數,文字頻道為位元組數) | R-ROWS | `api-WDataMseedDiag`、`WDataMseed.test`(黃金檔含 `text`) | 完成(晚於 1.0.104) |

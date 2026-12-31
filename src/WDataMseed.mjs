@@ -83,35 +83,41 @@ function errParse(safe, detail) {
 }
 
 
+//toCount, 標頭之sample_count轉為數字, 不是非負整數(只含數字字元)者回傳null
+function toCount(sample_count) {
+    return /^\d+$/.test(sample_count) ? Number(sample_count) : null
+}
+
+
 //chkCount, 標頭之sample_count須為非負整數且等於實際數量, 不符即拋錯; unit為數量之單位(rows或bytes), 只用於細節之鍵名
 //摘要之expected於標頭者不是非負整數時為null, 其原文(截斷)只在細節
 function chkCount(name, sample_count, unit, actual) {
-    let expected = /^\d+$/.test(sample_count) ? Number(sample_count) : null
+    let expected = toCount(sample_count)
     if (expected !== actual) {
         throw errParse({ expected, actual }, { name, sample_count: strTruncate(sample_count, 100), [unit]: actual })
     }
 }
 
 
-//chkEnd, 輸出檔須以換行結尾, 否則拋錯; lines為整檔以換行分列之結果, isText為是否文字頻道
-//數字頻道: 執行檔於每一列後皆寫換行, 檔尾沒有換行即表示末列未寫完: 末列可能只有前幾位數字而仍是數字, 由列數看不出來; 最後一個換行之後只有空白者不算未寫完
-//文字頻道: 執行檔於標頭9列與記錄之文字後再加一個換行, 故至少11列且最後一個換行之後須無任何字元(空白亦為文字之一部分)
-function chkEnd(lines, name, isText) {
-    let line = lines.length
-    let text = lines[line - 1]
-    let b = isText ? line >= 11 && text === '' : text.trim() === ''
-    if (!b) {
+//chkEnd, 輸出檔須以執行檔所寫之換行結尾, isEnd為是否如此, 否則拋錯; lines為整檔以換行分列之結果
+function chkEnd(lines, name, isEnd) {
+    if (!isEnd) {
+        let line = lines.length
+        let text = lines[line - 1]
         throw errParse({ line }, { name, line, text: strTruncate(text, 100), lineBreak: false })
     }
 }
 
 
-//parseText, 自文字頻道之輸出檔還原記錄之文字, 回傳{ text, count }; b為整檔之位元組(Buffer), nHead為標頭與欄名之列數
+//parseText, 自文字頻道之輸出檔還原記錄之文字, 回傳{ text, count, isEnd }; b為整檔之位元組(Buffer), nHead為標頭與欄名之列數, expected為標頭所宣告之位元組數
 //執行檔於標頭後原樣寫出記錄之全部位元組, 再加一個換行(2026-12-23以真執行檔逐位元組確認), 故只去除末位元組, 文字自身之換行、空白與控制字元皆保留
 //count為位元組數(標頭之sample_count即此數, 不是字元數); 以latin1分列則一個位元組恰為一個字元, 不因非UTF-8之位元組而改變數量
-function parseText(b, nHead) {
-    let raw = b.toString('latin1').split('\n').slice(nHead).join('\n').slice(0, -1)
-    return { text: Buffer.from(raw, 'latin1').toString('utf8'), count: raw.length }
+//isEnd為末位元組是否為執行檔所加之換行: 不是換行者即缺漏; 是換行而標頭後之位元組數恰為所宣告者, 該換行屬文字自身, 亦為缺漏(由位元組本身分不出來, 以宣告者為準); 標頭後沒有位元組者另由count判定
+function parseText(b, nHead, expected) {
+    let all = b.toString('latin1').split('\n').slice(nHead).join('\n')
+    let raw = all.slice(0, -1)
+    let isEnd = all.length !== expected && (all === '' || all.endsWith('\n'))
+    return { text: Buffer.from(raw, 'latin1').toString('utf8'), count: raw.length, isEnd }
 }
 
 
@@ -180,6 +186,42 @@ function sortLines(msg) {
 }
 
 
+//readSID, 讀輸出檔標頭所載之SID, 只讀檔首; 無法讀取或無此列者回傳空字串. 以utf8解讀, 與執行檔之訊息及heads.SID相同, 否則代碼含非ASCII字元者對不上
+function readSID(fp) {
+    let fd = null
+    try {
+        fd = fs.openSync(fp, 'r')
+        let b = Buffer.alloc(1024)
+        let n = fs.readSync(fd, b, 0, b.length, 0)
+        return get(/^# SID: (.*)$/m.exec(b.toString('utf8', 0, n)), 1, '')
+    }
+    catch (err) {
+        return ''
+    }
+    finally {
+        if (fd !== null) {
+            fs.closeSync(fd)
+        }
+    }
+}
+
+
+//isCaseOverwritten, 已知有輸出檔被覆蓋時, 判定是否有只差大小寫之頻道寫入同一檔; SIDs為執行檔所稱已寫出者, files為輸出夾內之檔
+//只差大小寫之頻道起始時刻不同者各有一檔, 並未互相覆蓋, 故不能只看有無只差大小寫之SID. 下列任一成立者為是:
+//  1. 相異之SID多於檔數: 每個SID至少寫出一檔, 必有二者共用一檔
+//  2. 有檔之檔名與其標頭之SID(須為SIDs之一)只差大小寫: 覆寫既有檔時檔名不變(最先寫入者), 內容為最後寫入者
+//皆不成立者, 被寫入多次之檔其最先與最後為同一頻道, 即該頻道有起始時刻相同之數段; 故二種成因並存時所得者必確有其事
+function isCaseOverwritten(SIDs, files) {
+    let flat = (v) => `${v.replace(/[._\u{F080}-\u{F0FF}\u{FFFD}]/gu, '_')}_` //檔名以.分隔, SID以_分隔; 不成UTF-8之位元組於檔名為U+F080至U+F0FF, 於SID為U+FFFD
+    return new Set(SIDs).size > size(files) || files.some((v) => {
+        let SID = readSID(v.path)
+        let name = flat(v.name)
+        let head = flat(SID)
+        return SIDs.includes(SID) && !name.startsWith(head) && name.toLowerCase().startsWith(head.toLowerCase())
+    })
+}
+
+
 //SIZE_STEP, 執行檔找不到記錄時每次前進之位元組數, 亦為記錄長度之下限; SIZE_RECORD_MAX為記錄長度之上限, 亦為走訪時每次讀入之位元組數
 //SIZE_HEAD, 判定一筆記錄之長度最多須看之位元組數(blockette之位置為16位元)
 let SIZE_STEP = 128
@@ -213,6 +255,14 @@ function getRecordLength(b, p) {
         i = next
     }
     return 0
+}
+
+
+//isControlHeader, s(一段之文字)是否為SEED控制標頭之開頭: 序號欄6位元組、類型碼(V、A、S、T)、接續碼(空白, 或*為接續前一筆)
+//執行檔之函式庫不辨識控制標頭, 一律不作聲略過; 其對資料記錄標頭所容許者(MS_ISVALIDHEADER)為序號欄每位元組可為數字、空白或NUL, 次一位元組可為空白或NUL, 於此採相同之範圍
+//序號欄含空白或NUL者本身幾無特徵(大部分為零之取樣值即可湊成), 而判為控制標頭後至下一筆記錄止皆不計, 故另須其後為欄位之類型(3位數字), 接續前一筆者為可見字元
+function isControlHeader(s) {
+    return /^\d{6}[VAST][ *\0]|^[\d \0]{6}[VAST](?:[ \0]\d{3}|\*[ -~]{3})/.test(s)
 }
 
 
@@ -252,7 +302,7 @@ function findSkipped(fp) {
                 continue
             }
             let s = b.toString('latin1', p, p + SIZE_STEP)
-            isControl = isControl || /^\d{6}[VAST][ *]/.test(s)
+            isControl = isControl || isControlHeader(s)
             if (!isControl && !/^[\0 ]*$|^[\d\0]{6} {42}[\0 ]*$/.test(s)) {
                 offset = offset < 0 ? pos : offset
                 bytes += s.length
@@ -274,7 +324,7 @@ function findSkipped(fp) {
  *
  * 轉檔之暫存輸出夾建於作業系統暫存夾os.tmpdir()下(夾名為`${fdOutPre}<時間>-<亂數>`)，呼叫端之工作路徑內不會出現任何檔。轉檔成功且readWithData=true時刪除該夾；失敗時保留該夾供查找，reject之訊息末行附其絕對路徑(`output folder kept for inspection: <路徑>`)
  *
- * 轉檔子行程由wsemi之execProcess(spawn模式)啟動，以其cwd選項指向輸出夾(mseed2ascii之輸出檔寫在工作路徑)，不改本行程之process.cwd()，故多個轉換可併發。無輸出檔時之reject字串依來源為：離開碼非0為`code[N]:\n輸出`，無法啟動為`spawn[錯誤碼]:\noperation failed (code 錯誤碼)`(輸出夾於啟動前已不存在時為`spawn[ENOENT]:\ninvalid cwd: must be an existing folder`)，離開碼為0而無輸出檔(如輸入非miniSEED)為mseed2ascii之輸出訊息，沒有訊息者為'the converter wrote no output file'
+ * 轉檔子行程由wsemi之execProcess(spawn模式)啟動，以其cwd選項指向輸出夾(mseed2ascii之輸出檔寫在工作路徑)，不改本行程之process.cwd()，故多個轉換可併發。無輸出檔時之reject字串依來源為：離開碼非0為`code[N]:\n輸出`，無法啟動為`spawn[錯誤碼]:\noperation failed (code 錯誤碼)`(輸出夾於啟動前已不存在時為`spawn[ENOENT]:\ninvalid cwd: must be an existing folder`，輸出夾之絕對路徑過長時為`spawn[ENOENT]:\ninvalid cwd: must not be longer than 258 characters on Windows`)，離開碼為0而無輸出檔(如輸入非miniSEED)為mseed2ascii之輸出訊息，沒有訊息者為'the converter wrote no output file'
  *
  * mseed2ascii回報讀取或寫入錯誤後仍可能以離開碼0結束並寫出部分輸出檔，此時一律reject 'the converter reported an error, the output files may be incomplete'，不當成功回傳；其他訊息(如檔尾之記錄不完整)與未作聲而略過之部分只輸出診斷，結果照常回傳。輸出檔互相覆蓋者亦reject：頻道只差大小寫者為'some channels differ only in letter case and their output files overwrote each other'，同一頻道有起始時刻相同之數段者為'some parts of a channel start at the same time and their output files overwrote each other'。全部失敗訊息、診斷與已知限制詳見README〈用法〉
  *
@@ -458,8 +508,7 @@ async function WDataMseed(fp, opt = {}) {
     //輸出檔少於執行檔所稱已寫出者, 即有同名而被覆蓋者: Windows之檔名不分大小寫, 只差大小寫之頻道會互蓋, 且留下之檔名與內容可能分屬二者, ; 同一頻道同起始時刻者只留下其中一段(未必是較長者). 二者之結果皆確定缺少資料, 故不當成功回傳
     if (size(SIDs) > size(rs)) {
         diag('[w-data-mseed] the converter wrote fewer output files than it reported', { step: 'overwrite', expected: size(SIDs), actual: size(rs) }, () => ({ SIDs, names: map(rs, 'name') }))
-        let isCase = new Set(map(SIDs, (v) => v.toLowerCase())).size < new Set(SIDs).size
-        return rejectKeep(isCase ? 'some channels differ only in letter case and their output files overwrote each other' : 'some parts of a channel start at the same time and their output files overwrote each other', fdOut)
+        return rejectKeep(isCaseOverwritten(SIDs, rs) ? 'some channels differ only in letter case and their output files overwrote each other' : 'some parts of a channel start at the same time and their output files overwrote each other', fdOut)
     }
 
     //執行檔不作聲略過之部分, 只輸出診斷; 走訪失敗不影響已轉出者
@@ -631,9 +680,9 @@ async function WDataMseed(fp, opt = {}) {
         //文字頻道(記錄之encoding為0), 內容不是數字: 原文放text, records為空陣列; 內容剛好全是數字者亦同
         //由位元組b還原: 已解碼之字串遇非UTF-8之位元組即無法得知原位元組數
         if (field_type === 'ASCII') {
-            let { text, count } = parseText(b, 9)
+            let { text, count, isEnd } = parseText(b, 9, toCount(sample_count))
+            chkEnd(lines, name, isEnd) //先於位元組數: 末位元組不是執行檔所加者, 去除末位元組後之數量不是實際數量
             chkCount(name, sample_count, 'bytes', count)
-            chkEnd(lines, name, true)
             return {
                 heads: kpHeads,
                 records: [],
@@ -644,7 +693,7 @@ async function WDataMseed(fp, opt = {}) {
         //ds, 數字頻道(FLOAT、INTEGER, 及不明之field_type)
         let ds = parseRows(lines, 9, name)
         chkCount(name, sample_count, 'rows', ds.length)
-        chkEnd(lines, name, false)
+        chkEnd(lines, name, lines[lines.length - 1].trim() === '') //執行檔於每一列後皆寫換行, 檔尾沒有換行即末列未寫完: 可能只有前幾位數字而仍是數字, 由列數看不出來; 最後一個換行之後只有空白者不算
         // console.log('ds[0]', ds[0], 'ds[1]', ds[1])
 
         return {

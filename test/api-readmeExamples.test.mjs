@@ -3,6 +3,8 @@ import path from 'path'
 import cp from 'child_process'
 import assert from 'assert/strict'
 import { pathToFileURL } from 'url'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import wds from '../src/WDataMseed.mjs'
 import { setBinEnv } from './tools/binEnv.mjs'
 
 
@@ -68,6 +70,14 @@ describe(`README and JSDoc examples`, function() {
             })
         }
 
+        it(`opt.funLog receives the warnings of opt.debug with the arguments given in README`, async function() {
+            getOptReader.resetWarned()
+            let calls = []
+            await wds('./no-such-file', { debug: true, readWithData: 'x', funLog: (...a) => calls.push(a) }).catch(() => {})
+            assert.equal(calls.length, 1)
+            assert.deepEqual([calls[0].length, typeof calls[0][0], calls[0][1]], [2, 'string', { fn: 'w-data-mseed WDataMseed', reason: 'invalid', key: 'readWithData' }])
+        })
+
         it(`the JSDoc example of the main function runs as it is and gives the listed output`, function() {
             let m = /\* @example\n([\s\S]*?)\n \*\//.exec(src)
             let code = m[1].split('\n').map((v) => v.replace(/^ \* ?/, '')).join('\n')
@@ -76,12 +86,20 @@ describe(`README and JSDoc examples`, function() {
 
     }
 
+    it(`README gives the arguments of both kinds of calls of opt.funLog, and only the options of ensureBins which it takes`, function() {
+        let row = (key) => readme.split('\n').find((v) => v.startsWith(`| \`${key}\` |`))
+        assert.equal(row('funLog').includes('`(label, safe, detail) => {}`') && row('funLog').includes('`(msg, { fn, reason, key }) => {}`'), true, row('funLog'))
+        assert.equal(row('debug').includes('`funLog`'), true, row('debug'))
+        let line = readme.split('\n').find((v) => v.startsWith('- **Options of `ensureBins(opt)`**'))
+        assert.deepEqual([...line.slice(0, line.indexOf('.')).matchAll(/`(\w+)`/g)].map((m) => m[1]), ['names', 'cacheDir', 'mirror', 'offline', 'onProgress'])
+    })
+
     it(`README lists every fixed rejection and every diagnostic label of the main function`, function() {
         let msgs = [...src.matchAll(/(?:rejectKeep|Promise\.reject|new Error|errData)\((?:'([^']+)'|`([^`]+)`)/g)].map((m) => m[1] || m[2])
         msgs = msgs.filter((v) => !/\$\{msg\}/.test(v)).map((v) => v.replace(/\$\{fnExe\}/g, 'mseed2ascii.exe'))
 
         //由相依套件或運算式組成者
-        msgs.push('the converter wrote no output file', 'can not create the output folder', 'can not read the output file', 'invalid opt: must be a readable object', 'invalid opt.fdOutPre: must be a non-empty string', 'invalid opt.fdOutPre: must not contain a NUL character', '[E_OFFLINE_MISSING]', 'code[<', 'spawn[<', 'spawn[ENOENT]:\\ninvalid cwd: must be an existing folder', 'No SEED data detected')
+        msgs.push('the converter wrote no output file', 'can not create the output folder', 'can not read the output file', 'invalid opt: must be a readable object', 'invalid opt.fdOutPre: must be a non-empty string', 'invalid opt.fdOutPre: must not contain a NUL character', '[E_OFFLINE_MISSING]', 'code[<', 'spawn[<', 'spawn[ENOENT]:\\ninvalid cwd: must be an existing folder', 'spawn[ENOENT]:\\ninvalid cwd: must not be longer than 258 characters on Windows', 'No SEED data detected')
         let labels = [...src.matchAll(/'\[w-data-mseed\] ([^']+)'/g)].map((m) => m[1])
         assert.equal(msgs.length >= 10 && labels.length >= 10, true, `${msgs.length}, ${labels.length}`)
         let sec = readme.slice(readme.indexOf('### 失敗時之訊息'), readme.indexOf('### 已知限制'))

@@ -17,7 +17,8 @@ function isWindows() {
 //規格對應(規則帳本R-RUN R4、R7~R9, R-DIAG D3): 皆以真執行檔轉自製或改壞之輸入
 //  R7. 執行檔回報讀取或寫入錯誤(離開碼非0, 或訊息中有錯誤列)者一律reject, 不因仍有輸出檔而當成成功; 其他訊息只出診斷一次, 結果照常回傳
 //  R8. 執行檔不作聲略過之部分由本套件走訪輸入檔得知, 只出診斷, 結果照常回傳; 補零、空白記錄、SEED控制標頭不算
-//  R9. 輸出檔互相覆蓋者reject, 分只差大小寫之頻道與同一頻道同起始時刻兩種訊息
+//  R9. 輸出檔互相覆蓋者reject, 分只差大小寫之頻道與同一頻道同起始時刻兩種訊息, 只看實際寫入同一檔者
+//  R5. 無法啟動執行檔而成因為工作路徑者, reject之字串為README與JSDoc所列者
 //  R4. 執行檔沒有輸出檔也沒有訊息者, reject為固定字串
 describe(`WDataMseed (damaged and unusual input files, through the real executable)`, function() {
     this.timeout(60000)
@@ -115,6 +116,11 @@ describe(`WDataMseed (damaged and unusual input files, through the real executab
         ['a blank record between records', Buffer.concat([base.subarray(0, 51200), blankRecord, base.subarray(51200)])],
         ['zeros of one record between records', Buffer.concat([base.subarray(0, 51200), zeros(512), base.subarray(51200)])],
         ['SEED control headers before the records', Buffer.concat([control('V'), control('A'), control('S'), control('T'), base])],
+
+        //控制標頭之序號欄與次一位元組: 同函式庫對資料記錄標頭所容許者(數字、空白、NUL; 空白、NUL), 及接續前一筆之*
+        ...[
+            '000001V\x00010', '000001V*abc', '   001V 010', '      A 050', '     1S\x00060', '     1T*~ab', '\0\0\0\0\x001T 070', '\0\0\0\0\0\x00A\x00030', '1 \x002 3V 010',
+        ].map((v) => [`a SEED control header which begins with ${JSON.stringify(v)}`, Buffer.concat([Buffer.from(v.padEnd(512, '7'), 'latin1'), base])]),
     ]) {
         it(`converts without any diagnostic and with the same result: ${name}`, async function() {
             let r0 = await conv(base)
@@ -139,6 +145,11 @@ describe(`WDataMseed (damaged and unusual input files, through the real executab
     let insert = (u8) => Buffer.concat([base.subarray(0, 51200), u8, base.subarray(51200)])
     let hurt = Buffer.from(base)
     hurt.fill(0xff, 51200, 51200 + 48) //第101筆之標頭毀損
+    let block = (s, fill) => Buffer.concat([Buffer.from(s, 'latin1'), Buffer.alloc(512 - s.length, fill)])
+    let int32s = Buffer.alloc(512) //32位元整數之取樣值, 首二者之位元組恰似序號欄為NUL之控制標頭
+    for (let i = 0; i < 128; i++) {
+        int32s.writeInt32BE(i === 1 ? 0x4100 : i * 3, i * 4)
+    }
     for (let [name, buf, offset, bytes, counts] of [
         ['100 bytes of a cut last record', base.subarray(0, base.length - 412), 101888, 100, [11343]],
         ['1 byte of a cut last record', base.subarray(0, base.length - 511), 101888, 1, [11343]],
@@ -148,6 +159,13 @@ describe(`WDataMseed (damaged and unusual input files, through the real executab
         ['512 bytes of other data between records', insert(noise(512)), 51200, 512, [11400]],
         ['128 bytes of other data between records', insert(noise(128)), 51200, 128, [11400]],
         ['100 bytes of other data between records, which hide every record after them', insert(noise(100)), 51200, 51300, [5700]],
+        ['zeros with one letter where a control header has its type', insert(block('\0\0\0\0\0\x00A', 0)), 51200, 128, [11400]],
+        ['blanks with one letter where a control header has its type', insert(block('      V', 0x20)), 51200, 128, [11400]],
+        ['32-bit integers which look like a control header without a sequence number', insert(int32s), 51200, 512, [11400]],
+        ['a letter and an asterisk after zeros, followed by zeros', insert(block('\0\0\0\0\0\x00T*', 0)), 51200, 128, [11400]],
+        ['a control header of an unknown type', insert(block('000001X 010', 0x37)), 51200, 512, [11400]],
+        ['a control header with a letter in its sequence number', insert(block('00000AV 010', 0x37)), 51200, 512, [11400]],
+        ['a control header with another character after its type', insert(block('000001V-010', 0x37)), 51200, 512, [11400]],
     ]) {
         for (let readWithData of [true, false]) {
             it(`resolves and gives one diagnostic when the converter skipped a part of the input without a message (readWithData=${readWithData}): ${name}`, async function() {
@@ -435,6 +453,107 @@ describe(`WDataMseed (damaged and unusual input files, through the real executab
             })
         }
     }
+
+    //只差大小寫之頻道亦出現於他時刻者: 只看實際寫入同一檔之頻道. [名稱, 訊息, 各記錄之[頻道, 起始時刻往後之毫秒], 檔數]
+    for (let [name, msg, rows, nFile] of [
+        ['the same channel twice, and the other letter case at another time', msgSame, [['HNE', 0], ['HNE', 0], ['hne', 100]], 2],
+        ['the same, with the other letter case first', msgSame, [['hne', 100], ['HNE', 0], ['HNE', 0]], 2],
+        ['two letter cases at the same time, and the first one at another time too', msgCase, [['HNE', 0], ['hne', 0], ['HNE', 100]], 2],
+        ['two letter cases at the same time, and the second one at another time too', msgCase, [['HNE', 0], ['hne', 0], ['hne', 100]], 2],
+        ['both causes in one file', msgCase, [['HNE', 0], ['HNE', 0], ['hne', 0]], 1],
+        ['both causes in different files', msgCase, [['HNE', 0], ['HNE', 0], ['HNN', 0], ['hnn', 0], ['HNN', 100]], 3],
+        ['both causes in one file, where the first and the last one are the same channel', msgSame, [['HNE', 0], ['hne', 0], ['HNE', 0], ['hne', 100]], 2],
+    ]) {
+        for (let readWithData of [true, false]) {
+            it(`names a cause which did happen when an output file overwrote another one (readWithData=${readWithData}): ${name}`, async function() {
+                let r = await conv(Buffer.concat(rows.map(([cha, ms], i) => makeRecord(5, 1, f64([i]), cha, { ms }))), { readWithData })
+                assert.deepEqual(r.calls.map((v) => v.slice(0, 2)), [[labelOver, { step: 'overwrite', expected: rows.length, actual: nFile }]])
+                assert.deepEqual(r.calls[0][2].SIDs.slice().sort(), rows.map((v) => `SE_RST01_00_${v[0]}`).sort())
+                rejected(r, msg)
+            })
+        }
+    }
+
+    //測站代碼含非ASCII位元組者(標頭受損之檔), 成因之判定亦同
+    for (let [name, sta] of [['UTF-8', [0xc3, 0xa9, 0x41]], ['bytes which are not UTF-8', [0xe9, 0x41, 0xff]]]) {
+        for (let [cause, msg, rows] of [
+            ['two letter cases', msgCase, [['HNE', 0], ['hne', 0], ['HNE', 100]]],
+            ['the same channel twice', msgSame, [['HNE', 0], ['HNE', 0], ['hne', 100]]],
+        ]) {
+            it(`names the cause also for a station code with ${name}: ${cause}`, async function() {
+                let r = await conv(Buffer.concat(rows.map(([cha, ms], i) => {
+                    let b = makeRecord(5, 1, f64([i]), cha, { ms })
+                    Buffer.from(sta).copy(b, 8)
+                    return b
+                })))
+                assert.deepEqual(r.calls.map((v) => v.slice(0, 2)), [[labelOver, { step: 'overwrite', expected: 3, actual: 2 }]])
+                rejected(r, msg)
+            })
+        }
+    }
+
+    it(`closes the output files after looking for the cause of an overwritten one, also when reading them fails`, async function() {
+        let bk = { openSync: fs.openSync, closeSync: fs.closeSync, readSync: fs.readSync }
+        let buf = Buffer.concat([makeRecord(5, 1, f64([1])), makeRecord(5, 1, f64([2]), 'hne'), makeRecord(5, 1, f64([3]), 'HNE', { ms: 100 })])
+        for (let isBad of [false, true]) {
+            let nOpen = 0
+            let live = new Set()
+            fs.openSync = (p, ...a) => {
+                let fd = bk.openSync(p, ...a)
+                if (path.extname(String(p)) === '.csv') {
+                    nOpen++
+                    live.add(fd)
+                }
+                return fd
+            }
+            fs.closeSync = (fd) => {
+                live.delete(fd)
+                return bk.closeSync(fd)
+            }
+            fs.readSync = (fd, ...a) => {
+                if (isBad && live.has(fd)) {
+                    throw new Error('can not read')
+                }
+                return bk.readSync(fd, ...a)
+            }
+            let r = null
+            try {
+                r = await conv(buf)
+            }
+            finally {
+                Object.assign(fs, bk)
+            }
+            assert.deepEqual([nOpen >= 1, live.size], [true, 0])
+            rejected(r, isBad ? msgSame : msgCase) //檔首讀不到者無從得知最後寫入之頻道
+            clean()
+        }
+    })
+
+    it(`README and JSDoc list the rejections for an output folder that is gone or has a path that is too long, as execProcess of wsemi words them`, async function() {
+        let readme = fs.readFileSync('README.md', 'utf8')
+        let src = fs.readFileSync('src/WDataMseed.mjs', 'utf8')
+        for (let [msg, fdOutPre, isGone] of [
+            ['invalid cwd: must be an existing folder', '_', true],
+            ['invalid cwd: must not be longer than 258 characters on Windows', 'x'.repeat(220), false],
+        ]) {
+            let fd = ''
+            cp.spawn = function(prog, args, opt, ...rest) {
+                fd = opt.cwd
+                if (isGone) {
+                    fs.rmSync(fd, { recursive: true, force: true })
+                }
+                return spawnOri.call(this, prog, args, opt, ...rest)
+            }
+            let r = await conv(base, { fdOutPre })
+            assert.equal(fd.length > 258, !isGone) //前提: 只有後者逾上限
+            assert.deepEqual([r.ok, r.v], [false, `spawn[ENOENT]:\n${msg}\noutput folder kept for inspection: ${fd}`])
+            assert.deepEqual(r.calls.map((v) => v[1].step), isGone ? ['list'] : []) //已不存在者另出一則無法列出輸出夾之診斷
+            for (let c of [readme, src]) {
+                assert.equal(c.includes(`spawn[ENOENT]:\\n${msg}\``), true, msg)
+            }
+            clean()
+        }
+    })
 
     it(`control: channels which differ in more than letter case, or in time, give one item each and no diagnostic`, async function() {
         let r = await conv(Buffer.concat([makeRecord(5, 1, f64([1]), 'HNE'), makeRecord(5, 1, f64([2]), 'HNe', { ms: 100 }), makeRecord(5, 1, f64([3]), 'HNN')]))
